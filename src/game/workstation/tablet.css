@@ -1,0 +1,261 @@
+/* Handheld tablet overlay. Uses the workstation theme (.ws) for controls. */
+.tb-back {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.6));
+}
+.tb-device.ws {
+  position: relative;
+  left: auto;
+  top: auto;
+  bottom: auto;
+  width: min(1080px, 94vw);
+  height: min(680px, 90vh);
+  min-width: 0;
+  max-width: none;
+  padding: 18px 34px;
+  border-radius: 30px;
+  background: linear-gradient(160deg, #3a3f47, #16181c 60%, #23262b);
+  border: 1px solid #555c66;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7), inset 0 0 0 2px #0b0c0e, inset 0 0 0 6px #2a2e34;
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+}
+.tb-camera {
+  position: absolute;
+  left: 13px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: #0b0d10;
+  box-shadow: inset 0 0 0 2px #2c3138, 0 0 2px #000;
+}
+.tb-home {
+  position: absolute;
+  right: 11px;
+  top: 50%;
+  width: 12px;
+  height: 46px;
+  margin-top: -23px;
+  border-radius: 6px;
+  border: 1px solid #4a5059;
+}
+.tb-screen {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ws-bg);
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid #000;
+}
+.tb-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: #15181d;
+  border-bottom: 1px solid #000;
+  flex: none;
+}
+.tb-app {
+  font-weight: 600;
+  color: #c5ced9;
+  white-space: nowrap;
+}
+.tb-bays {
+  display: flex;
+  gap: 3px;
+  margin-left: 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tb-bay {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--ws-panel);
+  border: 1px solid var(--ws-border);
+  border-radius: 12px;
+  padding: 2px 9px;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.tb-bay.on {
+  background: #1f4f8c;
+  border-color: #3b7fd6;
+  color: #fff;
+}
+.tb-bay.near:not(.on) {
+  border-color: #3b7fd6;
+}
+.tb-bay-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.tb-bay-dot.run {
+  background: var(--ws-green);
+}
+.tb-bay-dot.prog {
+  background: var(--ws-blue);
+}
+.tb-bay-dot.fault {
+  background: var(--ws-red);
+}
+.tb-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+}
+.tb-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+.tb-col.left {
+  width: 46%;
+  flex: none;
+}
+.tb-col.right {
+  flex: 1;
+}
+.tb-card {
+  background: var(--ws-bg2);
+  border: 1px solid var(--ws-border);
+  border-radius: 6px;
+  padding: 7px 9px;
+  flex: none;
+  min-height: 0;
+}
+.tb-card.grow {
+  flex: 1;
+  overflow: auto;
+}
+.tb-title {
+  font-weight: 700;
+  font-size: 13px;
+  color: #fff;
+  margin-bottom: 3px;
+}
+.tb-here {
+  margin-left: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #9fd0ff;
+  border: 1px solid #2f5f99;
+  border-radius: 8px;
+  padding: 0 6px;
+  vertical-align: 2px;
+}
+.tb-desc {
+  color: #aab5c3;
+  font-size: 11px;
+  line-height: 1.4;
+  max-height: 64px;
+  overflow: auto;
+  user-select: text;
+}
+.tb-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tb-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 11px;
+  flex-wrap: wrap;
+}
+.tb-fault {
+  margin-top: 6px;
+  background: #4a1c1c;
+  border: 1px solid #a03a3a;
+  color: #ffc2c2;
+  padding: 3px 7px;
+  border-radius: 3px;
+  font-size: 11px;
+}
+.tb-msg {
+  margin-top: 6px;
+  color: #a6f0c2;
+  font-size: 11px;
+}
+.tb-msg.err {
+  color: #ffb3b3;
+}
+.tb-h {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #8fb6e6;
+  margin: 2px 0 4px;
+}
+.tb-h:not(:first-child) {
+  margin-top: 8px;
+}
+.tb-alarm {
+  color: #ffcf7a;
+  background: #3d2d0d;
+  border: 1px solid #7a5a17;
+  border-radius: 3px;
+  padding: 2px 6px;
+  margin-bottom: 3px;
+  font-size: 11.5px;
+}
+.tb-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.tb-stat {
+  background: #1a1e24;
+  border: 1px solid #333a44;
+  border-radius: 4px;
+  padding: 2px 8px;
+  display: flex;
+  flex-direction: column;
+  min-width: 70px;
+}
+.tb-stat .v {
+  font-family: var(--ws-mono);
+  font-size: 14px;
+  color: var(--ws-val);
+}
+.tb-stat .k {
+  font-size: 10px;
+  color: var(--ws-dim);
+}
+.tb-io td {
+  height: 20px;
+}
+.tb-io tr.tb-sec td {
+  background: #20262e;
+  color: #8fb6e6;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.tb-an {
+  color: var(--ws-val);
+  font-size: 10.5px !important;
+}
+.ws-watch.compact .ws-watch-add input {
+  max-width: none;
+}
