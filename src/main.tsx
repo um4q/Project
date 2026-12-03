@@ -1,10 +1,10 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { Preview } from './game/dev/Preview';
 import './app.css';
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+const params = new URLSearchParams(location.search);
+const preview = params.get('preview');
+
+createRoot(document.getElementById('root')!).render(<StrictMode>{preview ? <Preview id={preview} /> : <App />}</StrictMode>);

@@ -1,6 +1,7 @@
 /**
  * Game root: the 3D lab canvas, the simulation loop, the HUD and the 2D overlays.
  */
+import { useEffect } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { world } from './worldInstance';
 import { useGame } from './store';
@@ -17,7 +18,18 @@ function SimLoop() {
   return null;
 }
 
+/** Debug URL parameters: ?ws=<bayId> opens that bay's workstation, ?tablet opens the tablet. */
+function useDebugParams() {
+  useEffect(() => {
+    const q = new URLSearchParams(location.search);
+    const ws = q.get('ws');
+    if (ws && world.bay(ws)) useGame.getState().openWorkstation(ws);
+    else if (q.has('tablet')) useGame.getState().openTablet();
+  }, []);
+}
+
 export function Game() {
+  useDebugParams();
   const overlay = useGame((s) => s.overlay);
   const fov = useGame((s) => s.settings.fov);
   const quality = useGame((s) => s.settings.quality);
