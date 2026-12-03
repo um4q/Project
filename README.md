@@ -6,20 +6,26 @@ A 3D PLC training game. You play a controls technician in a training plant: walk
 
 ## Status
 
-| Stage | Scope | State |
-|---|---|---|
-| 1 | Tag database and PLC engine, ladder instructions, tests | **done** |
-| 2 | Ladder editor + online view | planned |
-| 3 | Structured Text | planned |
-| 4 | SFC | planned |
-| 5 | FBD | planned |
-| 6 | I/O configuration and mapping panel | planned |
-| 7 | 3D scene engine and parts | planned |
-| 8 | Built-in scenes (Bytronic trainer first) | planned |
-| 9 | Watch window, forces, trends, faults UI | planned |
-| 10 | Walkable plant, first-person controller, laptop and tablet | planned |
-| 11 | Career, troubleshooting and sandbox missions | planned |
-| 12 | Sound, lighting, HUD, settings, save/load | planned |
+**Basic playable lab: done.** Six working bays in a walkable 3D training plant, each with a simulated machine, an operator panel, an I/O cabinet with a live controller rack, and a laptop that opens the ladder workstation. Every bay ships with a working sample program that is downloaded and running when the game starts.
+
+Not built yet: Structured Text, SFC and FBD routines (ladder only), the scene editor / sandbox, career and troubleshooting missions, trends, sound.
+
+## Playing
+
+`npm run dev`, open the printed URL and click to enter the plant.
+
+| Key | Action |
+|---|---|
+| W A S D (Shift to run) | Walk |
+| Mouse | Look |
+| E or left click | Use the button / laptop under the crosshair (hold for momentary pushbuttons) |
+| Tab | Tablet: bay I/O map, live I/O, alarms, quick Run/Program |
+| V | Orbit camera around the nearby machine |
+| Esc | Close the open panel / pause menu (settings, save, reset machine, reload sample) |
+
+Walk into a bay, press **Start** on its panel (the traffic lights start by themselves), and use the **laptop** to open the PLC workstation: the ladder routine with live power flow, tags, Verify / Download / Run, errors and a watch list. The machine stays visible on the right while you work. Edits are downloaded with **Download** (Ctrl+D) and run with **Run** (Ctrl+Shift+R). Projects are saved in the browser (pause menu → Save) and can be exported as `.lsim.json`.
+
+Developer URLs: `?preview=bytronic` (one machine with an orbit camera and a control strip), `?ws=bay2` (open a bay's workstation), `?tablet`, `?cam=x,z,yawDeg` (spawn position), `?debug` (exposes `window.__lsim`).
 
 ## Setup
 
@@ -34,7 +40,7 @@ npm run build       # typecheck + production build
 npm run bench:scan  # scan-time performance test only
 ```
 
-## Architecture (Stage 1)
+## PLC engine architecture
 
 The PLC engine is headless and has no UI dependencies (`src/plc`). The game will only display it.
 
@@ -136,38 +142,31 @@ Analog channels scale linearly from the signal range to `lowEng`…`highEng` (co
 
 A project (`ProjectDef`, see `src/plc/engine/project.ts`) holds the controller, UDTs, controller tags, I/O modules, tasks, and programs with their tags and routines. Ladder rungs are stored as neutral text. Projects will save to localStorage and export as `.lsim.json` (Stage 12).
 
-## Scene I/O maps
+## Bays and I/O maps
 
-These are the I/O contracts the built-in scenes (Stage 8) and missions use.
+Every bay has the same rack: slot 1 LX-IQ16 (machine inputs `Local:1:I.Data.x`), slot 2 LX-OB16 (outputs `Local:2:O.Data.x`), slots 3–4 spare digital modules, slot 5 LX-IF4 (`Local:5:I.ChNData`), slot 6 LX-OF2. The starter project creates an alias tag for every point (names below). Points marked *added* extend the work-order I/O on spare points.
 
-**Bytronic Industrial Control Trainer**
+| Bay | Machine | Inputs | Outputs | Analog |
+|---|---|---|---|---|
+| 1 | Three-motor panel | 0–2 M1_Aux..M3_Aux *added*, 8 Start_1 (N/O), 9 Start_2 (N/O), 12 Shut_Down (N/C), 13 E_Stop (N/C) | 0 M1, 1 M2, 2 M3 | – |
+| 2 | Bytronic Industrial Control Trainer | 0 Chain_Peg_Detect, 1 Sort_Area_Detect, 2 Hopper_Full, 3 Ring_Assembled (normally ON), 4 Assembly_Detect, 5 Reject_Area_Detect, 6 Start_PB (N/O), 7 Stop_PB (N/C), 8 Belt_Peg_Detect, 9 Sort_Sol_Return, 10 Reject_Sol_Return, 11 Gauge_Area_Detect, 12 E_Stop (N/C) *added* | 0 Chain_Conveyor, 1 Sort_Solenoid, 2 Ring_Dispense_Sol, 3 Reject_Solenoid, 4 Belt_Conveyor, 5 Gauge_Head_Sol, 6–8 Stack_Green/Amber/Red *added* | Ch0 Gauge_Head 0–5 V = 30–35 mm (30.0 bare peg, +1 mm per ring) |
+| 3 | Traffic light intersection | 0 NS_Car_Waiting, 1 EW_Car_Waiting *added*, 8 Start_PB (N/O), 9 Stop_PB (N/C) | 0–2 NS red/amber/green, 5–7 EW red/amber/green | – |
+| 4 | Batch tank | 0 Tank_Full, 1 Temp_OK, 2 Tank_Empty, 8 Start_PB (N/O), 9 Stop_PB (N/C) *added* | 0 Fill_Valve_1, 1 Fill_Valve_2, 2 Drain_Valve, 3 Heater, 4 Blend_Motor | Ch0 TT1 0–100 °C, Ch1 LT1 0–100 % *added* (4–20 mA) |
+| 5 | Ink colour run | 8 START (N/O), 9 STOP (N/C) *added* | 0–6 PMP_1..PMP_7 (cyan, magenta, yellow, black, white, red, blue), 7 Blender, 8 Drain_Valve *added* | Ch0 LT1 0–2 m (4–20 mA) |
+| 6 | Flow skid | 8 FT_Pulse (5 pulses/L), 9 Start_PB (N/O), 10 Stop_PB (N/C) *added* | 0 Pump_Run, 1 Alarm_Lamp *added* | Ch0 TT −50..80 °C, Ch1 PT 0–800 kPa (4–20 mA) |
 
-| Input `Local:1:I.Data.x` | | Output `Local:2:O.Data.x` | |
-|---|---|---|---|
-| 0 | Chain Peg Detect (inductive) | 0 | Chain Conveyor |
-| 1 | Sort Area Detect (IR) | 1 | Sorting Solenoid |
-| 2 | Assembly Hopper Full | 2 | Ring Dispensing Solenoid (45° cam) |
-| 3 | Ring Assembled (capacitive, normally ON, OFF for an assembled part) | 3 | Reject Solenoid |
-| 4 | Assembly Detect (fibre thru-beam) | 4 | Belt Conveyor |
-| 5 | Reject Area Detect | 5 | Gauging Head Solenoid |
-| 6 | Start (N/O) | | |
-| 7 | Stop (N/C) | | |
-| 8 | Belt Peg Detect | | |
-| 9 | Sort Solenoid Return | | |
-| 10 | Reject Solenoid Return | | |
-| 11 | Gauging Head Area Detect | | |
+Sample programs (ladder, loaded at start): Bytronic Lab 10 (start/stop, ring sorting with tracking, chute queue counting, dispensing, reject tracking), traffic light and batch tank Lab 17 sequences, ink colour run and three-motor Lab 18 sequences, flow skid Lab 16 flow calculation in a JSR subroutine (`FlowCalc`) with temperature/pressure alarms.
 
-Analog `Local:5:I.Ch0Data`: gauging head, 0–5 V (30.0 mm peg without rings, up to 33.0 mm with 3 rings).
+## Code map
 
-**Traffic light intersection**: NS red/amber/green on outputs 0–2, EW red/amber/green on outputs 5–7.
+```
+src/plc/    headless controller engine (see above)
+src/sim/    deterministic machine simulations (5 ms steps), bays (machine + controller + rack), world layout
+src/game/   React Three Fiber game: lab/ (building, bays, panels, cabinet, player), machines/ (3D views),
+            workstation/ (PLC editor and tablet), ui/ (HUD, pause menu), store.ts (zustand)
+```
 
-**Batch tank**: inputs Tank_Full (0), Temp_OK (1), Tank_Empty (2), Start (8); outputs Fill_Valve_1 (0), Fill_Valve_2 (1), Drain_Valve (2), Heater (3), Blend_Motor (4).
-
-**Ink colour run**: outputs PMP_1–PMP_7 (0–6), Blender (7); input START (8); level transmitter LT1 0–2 m on analog channel 0.
-
-**Three-motor panel**: inputs Start_1 (8), Start_2 (9), Shut_Down (12), E_Stop (13); outputs M1–M3 (0–2).
-
-**Flow skid**: turbine meter pulses on input 8; TT on analog channel 0 (−50 to 80 °C); PT on analog channel 1 (0–800 kPa).
+The simulation never imports the renderer: `src/sim/__tests__` run whole machines with their sample programs headless (e.g. every ring reaches the chute, the batch tank completes a cycle).
 
 ## Extending the engine
 
@@ -179,6 +178,9 @@ Analog `Local:5:I.Ch0Data`: gauging head, 0–5 V (30.0 mm peg without rings, up
 4. Keep `exec` allocation-free and store hidden per-tag state on the tag's structure under a `Symbol` key.
 5. Add tests in `src/plc/__tests__/`.
 
-### Adding a scene part
+### Adding a machine
 
-Scene parts arrive in Stage 7; this section will describe the part interface (kinematic update at 5 ms, sensor outputs and actuator inputs exposed to the I/O mapping panel).
+1. Create `src/sim/machines/<name>.ts` exporting a `MachineDef` (`src/sim/types.ts`): the I/O list, a `create(seed)` that returns a `BaseMachine` subclass (`src/sim/machineBase.ts`) with panel controls, indicators, `update(dt, io)` physics, `reset()` and render `state`, and a working `sample` ladder program.
+2. Register it in `src/sim/machines/index.ts` and give it a bay in `BAY_LAYOUT` (`src/sim/world.ts`).
+3. Add a view in `src/game/machines/<Name>View.tsx` (bay-local frame, machine area x −4..4, z −3.5..1.5, animate from `bay.machine.state` in `useFrame`) and register it in `src/game/machines/index.ts`.
+4. Add a headless end-to-end test in `src/sim/__tests__/`.

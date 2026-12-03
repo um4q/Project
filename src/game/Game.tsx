@@ -2,7 +2,7 @@
  * Game root: the 3D lab canvas, the simulation loop, the HUD and the 2D overlays.
  */
 import { useEffect } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { world } from './worldInstance';
 import { useGame } from './store';
 import { Lab } from './lab/Lab';
@@ -15,6 +15,15 @@ import { Tablet } from './workstation/Tablet';
 /** Steps the plant in fixed 5 ms ticks from the render loop; rendering only reads state. */
 function SimLoop() {
   useFrame((_, dt) => world.update(dt));
+  return null;
+}
+
+/** ?debug exposes the renderer and the world on window.__lsim (tests, profiling). */
+function DebugHandle() {
+  const gl = useThree((s) => s.gl);
+  useEffect(() => {
+    if (new URLSearchParams(location.search).has('debug')) (window as unknown as { __lsim: unknown }).__lsim = { gl, world, store: useGame };
+  }, [gl]);
   return null;
 }
 
@@ -37,12 +46,13 @@ export function Game() {
     <div className="game">
       <Canvas
         className="game-canvas"
-        shadows={quality !== 'low'}
+        shadows={quality !== 'low' ? 'percentage' : false}
         dpr={quality === 'high' ? [1, 2] : 1}
         camera={{ fov, near: 0.05, far: 200, position: [20, 1.65, 0] }}
         gl={{ antialias: quality !== 'low' }}
       >
         <SimLoop />
+        <DebugHandle />
         <Lab />
         <Player />
       </Canvas>

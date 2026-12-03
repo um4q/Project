@@ -21,7 +21,7 @@ export function Preview({ id }: { id: string }) {
   const View = MACHINE_VIEWS[bay.def.kind];
   return (
     <div style={{ position: 'fixed', inset: 0 }}>
-      <Canvas shadows camera={{ position: [0, 4.5, 8], fov: 55 }}>
+      <Canvas shadows="percentage" camera={{ position: [0, 4.5, 8], fov: 55 }}>
         <Loop />
         <color attach="background" args={['#20242a']} />
         <hemisphereLight args={['#dfe8f0', '#3a3530', 0.8]} />
