@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { PART } from '../../../sim/machines/bytronic';
 import type { MatKey } from './kit';
+import type { SignLine } from './rig';
 
 const std = (color: string, metalness = 0.1, roughness = 0.6, extra: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, metalness, roughness, ...extra });
@@ -108,7 +109,7 @@ export function nameplateTexture(): THREE.CanvasTexture {
   ctx.fillText('LogixSim', 10, 26);
   ctx.fillStyle = '#1b1f24';
   ctx.font = 'bold 19px sans-serif';
-  ctx.fillText('LX-ICT  INDUSTRIAL CONTROL TRAINER', 130, 26);
+  ctx.fillText('LX-ICT CONTROL TRAINER  ·  BytronicsMc_1', 130, 26, 372);
   texture.needsUpdate = true;
   return texture;
 }
@@ -163,37 +164,48 @@ export function beltTexture(): THREE.Texture {
 }
 
 /**
- * Station sign printed on a plate: a bold title and up to three lines of I/O
- * ("I:0 Chain_Peg_Detect"), with I/O addresses highlighted. Aspect = w : h of
- * the plate (canvas 128 px per 0.1 m).
+ * Station sign printed on a plate: a bold title and lines of I/O, each a tag
+ * name with its address right-aligned in blue ("CHAIN_PEG_DETECT  Local:1:I.Data.0";
+ * a point without a tag is printed dimmed), or a plain note. The text shrinks to fit the plate. Aspect = w : h of the
+ * plate (canvas 128 px per 0.1 m).
  */
-export function stationSignTexture(title: string, lines: readonly string[], w: number, h: number): THREE.CanvasTexture {
+export function stationSignTexture(title: string, lines: readonly SignLine[], w: number, h: number): THREE.CanvasTexture {
   const W = Math.round(w * 1280);
   const H = Math.round(h * 1280);
   const { ctx: g, texture } = textCanvas(W, H);
   g.fillStyle = '#f2f3f0';
   g.fillRect(0, 0, W, H);
   // blue title band
-  const band = Math.round(H * 0.44);
+  const band = Math.round(H * 0.26);
   g.fillStyle = '#1d3557';
   g.fillRect(0, 0, W, band);
   g.fillStyle = '#ffffff';
   g.textBaseline = 'middle';
-  g.font = `bold ${Math.round(band * 0.74)}px system-ui, Arial, sans-serif`;
+  g.font = `bold ${Math.round(band * 0.72)}px system-ui, Arial, sans-serif`;
   g.fillText(title, 14, band / 2 + 2, W - 28);
-  const lh = (H - band - 8) / Math.max(3, lines.length);
-  g.font = `bold ${Math.round(lh * 0.78)}px ui-monospace, Consolas, monospace`;
-  lines.forEach((line, i) => {
-    const y = band + 4 + lh * (i + 0.5);
-    let x = 14;
-    // "I:0 Tag  O:1 Tag" -> addresses in blue, tags in black
-    for (const part of line.split(/(\b(?:I|O|AI):\d+\b)/)) {
-      if (!part) continue;
-      g.fillStyle = /^(?:I|O|AI):\d+$/.test(part) ? '#1f63c6' : '#16191d';
-      g.fillText(part, x, y + 1);
-      x += g.measureText(part).width;
+  const lh = (H - band - 10) / Math.max(4, lines.length);
+  const pad = 14;
+  const gap = 18;
+  const mono = (px: number) => `bold ${px}px ui-monospace, Consolas, monospace`;
+  // one font size for the whole plate: as large as the line height allows and the widest line fits
+  let size = Math.round(lh * 0.74);
+  g.font = mono(size);
+  let widest = 0;
+  for (const l of lines) widest = Math.max(widest, g.measureText(l.text).width + (l.addr ? gap + g.measureText(l.addr).width : 0));
+  if (widest > W - 2 * pad) size = Math.floor((size * (W - 2 * pad)) / widest);
+  g.font = mono(size);
+  lines.forEach((l, i) => {
+    const y = band + 6 + lh * (i + 0.5) + 1;
+    g.textAlign = 'left';
+    g.fillStyle = l.noTag ? '#7d858e' : l.addr ? '#16191d' : '#4a525b';
+    g.fillText(l.text, pad, y);
+    if (l.addr) {
+      g.textAlign = 'right';
+      g.fillStyle = '#1f63c6';
+      g.fillText(l.addr, W - pad, y);
     }
   });
+  g.textAlign = 'left';
   g.strokeStyle = '#1d3557';
   g.lineWidth = 4;
   g.strokeRect(2, 2, W - 4, H - 4);

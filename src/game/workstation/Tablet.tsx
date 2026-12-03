@@ -1,7 +1,7 @@
 /**
- * Handheld tablet (Tab anywhere): the near bay's machine card, I/O map with
- * live LEDs, alarms and stats, controller mode with Run/Program, and a small
- * watch list. A bay picker switches to any other bay.
+ * Handheld tablet (Tab anywhere): the near bay's machine card with its open
+ * save file, I/O map with live LEDs, alarms and stats, controller mode with
+ * Run/Program, and a small watch list. A bay picker switches to any other bay.
  */
 import { useEffect, useRef, useState } from 'react';
 import { world } from '../worldInstance';
@@ -10,6 +10,11 @@ import { useTick } from '../useTick';
 import { readLive } from './live';
 import { fmtScan, formatValue } from './operandInfo';
 import { WatchList } from './WatchList';
+import { baySaveState, saveLabel } from './saveActions';
+import { rackLayout } from '../../sim/rack';
+import type { AnalogPoint } from '../../sim/types';
+import type { Bay } from '../../sim/bay';
+import { scaleToEngineering } from '../../plc';
 import { statLabel, statValue } from '../ui/statLabel';
 import './workstation.css';
 import './tablet.css';
@@ -58,7 +63,9 @@ export function Tablet() {
   const stats = Object.entries(bay.machine.stats ?? {});
   const alarms = bay.machine.alarms ?? [];
   const fault = c.majorFault;
-  const hasAnalog = (def.io.analogIn?.length ?? 0) + (def.io.analogOut?.length ?? 0) > 0;
+  const slots = rackLayout(def).slots;
+  const hasAnalog = (slots.ai !== undefined && (def.io.analogIn?.length ?? 0) > 0) || (slots.ao !== undefined && (def.io.analogOut?.length ?? 0) > 0);
+  const saveState = baySaveState(bay);
 
   return (
     <div className="tb-back" onMouseDown={(e) => e.target === e.currentTarget && close()}>
@@ -70,7 +77,12 @@ export function Tablet() {
             <span className="tb-app">LogixSim Tablet</span>
             <div className="tb-bays">
               {world.bays.map((b, i) => (
-                <button key={b.id} className={`tb-bay${b.id === bay.id ? ' on' : ''}${b.id === near ? ' near' : ''}`} onClick={() => setBayId(b.id)} title={b.title}>
+                <button
+                  key={b.id}
+                  className={`tb-bay${b.id === bay.id ? ' on' : ''}${b.id === near ? ' near' : ''}`}
+                  onClick={() => setBayId(b.id)}
+                  title={`${b.title} - save file ${saveLabel(baySaveState(b))}`}
+                >
                   <span className={`tb-bay-dot ${b.controller.mode === 'RUN' ? 'run' : b.controller.mode === 'FAULTED' ? 'fault' : 'prog'}`} />
                   {i + 1} {shortTitle(b.title).split(' ')[0]}
                 </button>
@@ -118,6 +130,14 @@ export function Tablet() {
                   <button className="ws-btn primary" title="Open this bay's PLC workstation" onClick={() => openWorkstation(bay.id)}>
                     Workstation
                   </button>
+                </div>
+                <div
+                  className="tb-sub tb-savefile"
+                  data-testid="tablet-savefile"
+                  title={!saveState.save ? 'The editor project is not in a save file yet' : saveState.modified ? 'The editor project has unsaved changes' : 'Save file open in the workstation'}
+                >
+                  <span className="ws-dim">Save file</span> <b>{saveState.label}</b>
+                  {saveState.modified && <span className="ws-chip warn">{saveState.save ? 'unsaved changes' : 'not saved'}</span>}
                 </div>
                 <div className="tb-sub">
                   {c.project ? c.project.controller.name : 'No project downloaded'}
@@ -188,7 +208,7 @@ export function Tablet() {
                   </thead>
                   <tbody>
                     <tr className="tb-sec">
-                      <td colSpan={4}>Digital inputs - slot 1</td>
+                      <td colSpan={4}>Digital inputs - slot {slots.di}</td>
                     </tr>
                     {def.io.inputs.map((p) => (
                       <tr key={`i${p.point}`}>
@@ -203,7 +223,7 @@ export function Tablet() {
                       </tr>
                     ))}
                     <tr className="tb-sec">
-                      <td colSpan={4}>Digital outputs - slot 2</td>
+                      <td colSpan={4}>Digital outputs - slot {slots.do}</td>
                     </tr>
                     {def.io.outputs.map((p) => (
                       <tr key={`o${p.point}`}>
@@ -217,14 +237,14 @@ export function Tablet() {
                         </td>
                       </tr>
                     ))}
-                    {(def.io.analogIn?.length ?? 0) > 0 && (
+                    {slots.ai !== undefined && (def.io.analogIn?.length ?? 0) > 0 && (
                       <tr className="tb-sec">
-                        <td colSpan={4}>Analog inputs - slot 5</td>
+                        <td colSpan={4}>Analog inputs - slot {slots.ai}</td>
                       </tr>
                     )}
-                    {def.io.analogIn?.map((a) => (
+                    {slots.ai !== undefined && def.io.analogIn?.map((a) => (
                       <tr key={`ai${a.channel}`}>
-                        <td className="val tb-an">{formatValue(roundTo(readLive(c, a.tag), 2), 'REAL')}</td>
+                        <td className="val tb-an">{formatValue(roundTo(readLive(c, a.tag) ?? fieldAnalogIn(bay, slots.ai, a), 2), 'REAL')}</td>
                         <td className="mono">I.Ch{a.channel}Data</td>
                         <td className="name">{a.tag}</td>
                         <td className="ws-dim" title={a.description}>
@@ -232,12 +252,12 @@ export function Tablet() {
                         </td>
                       </tr>
                     ))}
-                    {(def.io.analogOut?.length ?? 0) > 0 && (
+                    {slots.ao !== undefined && (def.io.analogOut?.length ?? 0) > 0 && (
                       <tr className="tb-sec">
-                        <td colSpan={4}>Analog outputs - slot 6</td>
+                        <td colSpan={4}>Analog outputs - slot {slots.ao}</td>
                       </tr>
                     )}
-                    {def.io.analogOut?.map((a) => (
+                    {slots.ao !== undefined && def.io.analogOut?.map((a) => (
                       <tr key={`ao${a.channel}`}>
                         <td className="val tb-an">{formatValue(roundTo(bay.io.getAnalogOut(a.channel), 2), 'REAL')}</td>
                         <td className="mono">O.Ch{a.channel}Data</td>
@@ -257,6 +277,15 @@ export function Tablet() {
       </div>
     </div>
   );
+}
+
+/**
+ * Field value of an analog input in the device's engineering units, for a
+ * project without an alias tag for it (e.g. BytronicsMc_1 names no analog tags).
+ */
+function fieldAnalogIn(bay: Bay, slot: number | undefined, a: AnalogPoint): number | undefined {
+  const sig = slot === undefined ? undefined : bay.controller.io.slot(slot)?.analogIn[a.channel];
+  return sig === undefined ? undefined : scaleToEngineering(a, sig).value;
 }
 
 function roundTo(v: number | undefined, d: number): number | undefined {

@@ -3,6 +3,8 @@ import { World, BAY_LAYOUT, bayToWorld } from '../world';
 import { MACHINES } from '../machines';
 import { sampleProject, starterProject } from '../rack';
 import { Controller, type RLLRoutineDef } from '../../plc';
+import type { BytronicMachine } from '../machines/bytronic';
+import { bytronicsMc1Project, COMPACT_EMBEDDED_CONTROLLER } from '../projects/bytronicsMc1';
 
 describe('world', () => {
   it('creates six bays with downloaded sample programs running', () => {
@@ -56,6 +58,30 @@ describe('world', () => {
       expect(b.dirty).toBe(true);
       expect((b.project.programs[0].routines[0] as RLLRoutineDef).rungs[0].text).toContain('T_Undefined_Tag');
       expect(JSON.stringify(b.controller.project)).not.toContain('T_Undefined_Tag');
+    });
+
+    it('keeps a bay-2 autosave made for the old standard rack in the editor and runs BytronicsMc_1', () => {
+      // what the previous version saved for bay 2: the 7-slot rack on an LX-C30
+      const old = sampleProject({ ...MACHINES.bytronic, rack: undefined, presets: undefined });
+      expect(new Controller().verify(old).ok).toBe(true);
+      stubStorage({ 'logixsim.bay.bay2': JSON.stringify(old) });
+      const b = new World({ restore: true }).bay('bay2')!;
+      expect(b.controller.mode).toBe('RUN');
+      expect(b.controller.project!.controller).toMatchObject({ name: 'Template', catalog: COMPACT_EMBEDDED_CONTROLLER });
+      expect(b.controller.project!.modules).toEqual(bytronicsMc1Project().modules);
+      // the saved work is still in the editor, not downloaded
+      expect(b.dirty).toBe(true);
+      expect(b.project).toEqual(old);
+      expect(b.hardwareErrors().length).toBeGreaterThan(0);
+      // and the trainer runs
+      const m = b.machine as BytronicMachine;
+      b.machine.setControl('start', 1);
+      for (let i = 0; i < 20; i++) b.tick();
+      b.machine.setControl('start', 0);
+      for (let i = 0; i < 2000; i++) b.tick();
+      expect(b.controller.readBool('Running')).toBe(true);
+      expect(m.state.chainTravel).toBeGreaterThan(0);
+      expect(m.state.beltTravel).toBeGreaterThan(0);
     });
   });
 

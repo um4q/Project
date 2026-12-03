@@ -13,11 +13,14 @@
  *    ladder editor shows (e.g. TON(Clear,3000,0)). The archive stores some
  *    instructions under internal mnemonics; they are written with the names the
  *    ladder editor displays: MOVE -> MOV, LE -> LEQ, GE -> GEQ, NE -> NEQ, EQ -> EQU.
- *  - All 66 controller tags with their stored values (template tags AI0..AO1,
+ *  - All 64 controller tags with their stored values (template tags AI0..AO1,
  *    DI0..DI15, DO0..DO15 included). No rung comments or tag descriptions exist in
- *    the original.
+ *    the original, and the two modules have no descriptions.
  *  - Three Add-On Instructions carried over from the template the project was
  *    started from (function block process models; not called by MainRoutine).
+ *    The only user description in the archive (Comments.Dat) is DT1's; FirstOrder
+ *    and MultiCapa have none. CO_RAW and PV_RAW carry the same Required / Visible
+ *    flags in all three.
  *
  * The scratch extraction (offsets, record ids, raw rung text) is documented in
  * docs/bytronicsMc1-import.md.
@@ -112,11 +115,14 @@ function controllerTags(): TagDef[] {
   return tags;
 }
 
+/** DT1's description, the one user description in the archive's Comments.Dat. */
+export const DT1_DESCRIPTION = 'NEED TO RUN IN A PERIODIC TASK OR CONTINUOUS TASK EXECUTING AROUND 100ms';
+
 const AOI_PARAMS = [
   { name: 'EnableIn', dataType: 'BOOL', usage: 'Input' as const, description: 'Enable Input - System Defined Parameter' },
   { name: 'EnableOut', dataType: 'BOOL', usage: 'Output' as const, description: 'Enable Output - System Defined Parameter' },
   { name: 'CO_RAW', dataType: 'INT', usage: 'Input' as const, required: true, visible: true },
-  { name: 'PV_RAW', dataType: 'INT', usage: 'Output' as const, visible: true },
+  { name: 'PV_RAW', dataType: 'INT', usage: 'Output' as const, required: true, visible: true },
 ];
 
 /** The complete original project. */
@@ -127,8 +133,8 @@ export function bytronicsMc1Project(): ProjectDef {
     controller: { name: 'Template', catalog: COMPACT_EMBEDDED_CONTROLLER, scanPeriodMs: 10 },
     dataTypes: [],
     modules: [
-      { slot: 1, catalog: EMBEDDED_DIO, name: 'Discrete_IO', description: 'Embedded 16 DC inputs / 16 DC outputs' },
-      { slot: 2, catalog: EMBEDDED_AIO, name: 'AI_AO_Module', description: 'Embedded 4 analog inputs / 2 analog outputs' },
+      { slot: 1, catalog: EMBEDDED_DIO, name: 'Discrete_IO' },
+      { slot: 2, catalog: EMBEDDED_AIO, name: 'AI_AO_Module' },
     ],
     tags: controllerTags(),
     tasks: [{ name: 'MainTask', type: 'CONTINUOUS', watchdogMs: 500, programs: ['MainProgram'] }],
@@ -143,7 +149,7 @@ export function bytronicsMc1Project(): ProjectDef {
     addOnInstructions: [
       {
         name: 'DT1',
-        description: 'Dead-time process model (template)',
+        description: DT1_DESCRIPTION,
         parameters: AOI_PARAMS.map((p) => ({ ...p })),
         localTags: [
           { name: 'DT_Array', dataType: 'REAL', dims: [1000] },
@@ -161,7 +167,6 @@ export function bytronicsMc1Project(): ProjectDef {
       },
       {
         name: 'FirstOrder',
-        description: 'First-order lag process model (template)',
         parameters: AOI_PARAMS.map((p) => ({ ...p })),
         localTags: [
           { name: 'LDLG_01', dataType: 'LEAD_LAG' },
@@ -178,7 +183,6 @@ export function bytronicsMc1Project(): ProjectDef {
       },
       {
         name: 'MultiCapa',
-        description: 'Multi-capacity (three lags in series) process model (template)',
         parameters: AOI_PARAMS.map((p) => ({ ...p })),
         localTags: [
           { name: 'LDLG_01', dataType: 'LEAD_LAG' },

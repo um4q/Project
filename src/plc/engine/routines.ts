@@ -29,6 +29,8 @@ export interface VerifyError {
   /** I/O module slot */
   slot?: number;
   task?: string;
+  /** Add-On Instruction name (AOI definition errors) */
+  aoi?: string;
 }
 
 /** Live ladder state for the online view. */
@@ -71,6 +73,8 @@ export interface RoutineCompileEnv {
   errors: VerifyError[];
   /** Register code to run after a successful download */
   onDownload(fn: () => void): void;
+  /** Add-On Instruction names of the project (lower-case key -> declared name); they cannot be called */
+  addOnInstructions?: ReadonlyMap<string, string>;
 }
 
 export type RoutineCompiler = (def: RoutineDef, env: RoutineCompileEnv) => CompiledRoutine;

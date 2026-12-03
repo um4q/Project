@@ -71,10 +71,87 @@ export interface TaskDef {
 
 export interface ControllerDef {
   name: string;
+  /** Controller catalog, normally one of CONTROLLER_CATALOG (other values are accepted) */
   catalog?: string;
   description?: string;
   /** Continuous task scan period in ms (default 10) */
   scanPeriodMs?: number;
+}
+
+export interface ControllerCatalogEntry {
+  catalog: string;
+  description: string;
+  /** I/O built into the controller, in its fixed local slots (compact controllers with embedded I/O) */
+  embeddedModules?: { slot: number; catalog: string }[];
+}
+
+/** Controller of new projects and of the standard bay rack. */
+export const DEFAULT_CONTROLLER_CATALOG = 'LX-C30 Compact Controller';
+/** Compact controller with embedded I/O: LX-E16DIO in slot 1, LX-E4AI2AO in slot 2. */
+export const EMBEDDED_IO_CONTROLLER_CATALOG = 'LX-C24E Compact Controller';
+
+/** Known controllers. Verify accepts any catalog string; this list is for pickers and display. */
+export const CONTROLLER_CATALOG: readonly ControllerCatalogEntry[] = [
+  { catalog: DEFAULT_CONTROLLER_CATALOG, description: 'Compact controller with a local I/O chassis' },
+  {
+    catalog: EMBEDDED_IO_CONTROLLER_CATALOG,
+    description: 'Compact controller with embedded I/O: 16 DC inputs / 16 DC outputs and 4 analog inputs / 2 analog outputs',
+    embeddedModules: [
+      { slot: 1, catalog: 'LX-E16DIO' },
+      { slot: 2, catalog: 'LX-E4AI2AO' },
+    ],
+  },
+];
+
+export function controllerCatalogEntry(catalog: string | undefined): ControllerCatalogEntry | undefined {
+  if (!catalog) return undefined;
+  const k = catalog.toLowerCase();
+  return CONTROLLER_CATALOG.find((c) => c.catalog.toLowerCase() === k);
+}
+
+// ------------------------------------------------------------------ Add-On Instructions
+
+export type AOIParameterUsage = 'Input' | 'Output' | 'InOut';
+
+export interface AOIParameterDef {
+  name: string;
+  dataType: string;
+  usage: AOIParameterUsage;
+  required?: boolean;
+  visible?: boolean;
+  description?: string;
+}
+
+export interface AOILocalTagDef {
+  name: string;
+  dataType: string;
+  dims?: number[];
+  description?: string;
+}
+
+export type AOIRoutineType = 'FBD' | 'RLL' | 'ST';
+
+export interface AOIRoutineDef {
+  name: string;
+  type: AOIRoutineType;
+  /** Function block chain, one block per line (FBD) */
+  blocks?: string[];
+  /** Routine text (RLL neutral text or ST) */
+  text?: string;
+}
+
+/**
+ * Add-On Instruction definition. LogixSim stores, verifies, preserves
+ * (download / upload) and displays AOI definitions, but does not execute them:
+ * calling one in a rung or using one as a tag data type is a verify error.
+ */
+export interface AOIDef {
+  name: string;
+  description?: string;
+  revision?: string;
+  parameters: AOIParameterDef[];
+  localTags: AOILocalTagDef[];
+  routines: AOIRoutineDef[];
 }
 
 export interface ProjectDef {
@@ -90,6 +167,8 @@ export interface ProjectDef {
   programs: ProgramDef[];
   /** Program run when a major fault occurs (Controller Fault Handler) */
   faultHandler?: string;
+  /** Add-On Instruction definitions (kept and verified, not executed) */
+  addOnInstructions?: AOIDef[];
 }
 
 export const PROJECT_SCHEMA = 'logixsim.project';
@@ -100,7 +179,7 @@ export function newProject(name = 'NewController'): ProjectDef {
   return {
     schema: PROJECT_SCHEMA,
     version: PROJECT_VERSION,
-    controller: { name, catalog: 'LX-C30 Compact Controller', scanPeriodMs: 10 },
+    controller: { name, catalog: DEFAULT_CONTROLLER_CATALOG, scanPeriodMs: 10 },
     dataTypes: [],
     tags: [],
     modules: [],
@@ -120,12 +199,14 @@ export function ladderProject(opts: {
   routines?: RoutineDef[];
   modules?: ModuleDef[];
   dataTypes?: UDTDef[];
+  addOnInstructions?: AOIDef[];
   scanPeriodMs?: number;
 }): ProjectDef {
   const p = newProject('Test');
   p.tags = opts.tags ?? [];
   p.modules = opts.modules ?? [];
   p.dataTypes = opts.dataTypes ?? [];
+  if (opts.addOnInstructions) p.addOnInstructions = opts.addOnInstructions;
   if (opts.scanPeriodMs) p.controller.scanPeriodMs = opts.scanPeriodMs;
   const prog = p.programs[0];
   prog.tags = opts.programTags ?? [];

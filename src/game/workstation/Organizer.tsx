@@ -1,9 +1,11 @@
 /**
- * Controller Organizer: controller tags, tasks / programs / routines and the
- * I/O configuration with live LED strips of the digital modules.
+ * Controller Organizer: controller tags, tasks / programs / routines, the
+ * Add-On Instruction definitions (read-only) and the I/O configuration with
+ * live LED strips of the digital modules (inputs and outputs of combination
+ * modules on one slot).
  */
 import { useState } from 'react';
-import { catalogEntry } from '../../plc';
+import { catalogEntry, hasDigitalInputs, hasDigitalOutputs, isComboModule } from '../../plc';
 import { addRoutine, deleteRoutine } from './projectEdit';
 import type { WsApi, WsTab } from './wsTypes';
 
@@ -17,6 +19,7 @@ function isActive(active: WsTab | null, t: WsTab): boolean {
   if (t.kind === 'routine' && active.kind === 'routine') return active.program.toLowerCase() === t.program.toLowerCase() && active.routine.toLowerCase() === t.routine.toLowerCase();
   if (t.kind === 'tags' && active.kind === 'tags') return (active.scope ?? '').toLowerCase() === (t.scope ?? '').toLowerCase();
   if (t.kind === 'module' && active.kind === 'module') return active.slot === t.slot;
+  if (t.kind === 'aoi' && active.kind === 'aoi') return active.name.toLowerCase() === t.name.toLowerCase();
   return false;
 }
 
@@ -34,6 +37,8 @@ export function Organizer({ api, active }: Props) {
   const open = (k: string) => !collapsed.has(k);
   const io = bay.controller.io;
   const errRoutines = new Set(api.verify.errors.filter((e) => e.routine).map((e) => `${e.program ?? ''}/${e.routine}`.toLowerCase()));
+  const errAois = new Set(api.verify.errors.filter((e) => e.aoi).map((e) => e.aoi!.toLowerCase()));
+  const aois = p.addOnInstructions ?? [];
 
   const folder = (k: string, icon: string, label: React.ReactNode, children: React.ReactNode) => (
     <div className="ws-tree-node" key={k}>
@@ -56,6 +61,7 @@ export function Organizer({ api, active }: Props) {
         if (!tab) return;
         if (tab.kind === 'routine') api.openRoutine(tab.program, tab.routine);
         else if (tab.kind === 'tags') api.openTags(tab.scope);
+        else if (tab.kind === 'aoi') api.openAoi(tab.name);
         else api.openModule(tab.slot);
       }}
     >
@@ -156,30 +162,54 @@ export function Organizer({ api, active }: Props) {
   const modules = [...(p.modules ?? [])].sort((a, b) => a.slot - b.slot).map((m) => {
     const entry = catalogEntry(m.catalog);
     const f = io.slot(m.slot);
-    const digital = entry && (entry.kind === 'DI' || entry.kind === 'DO');
-    const word = !f ? 0 : entry?.kind === 'DI' ? f.inputs : f.outputs;
+    const din = entry && hasDigitalInputs(entry.kind) ? entry.inputCount : 0;
+    const dout = entry && hasDigitalOutputs(entry.kind) ? entry.outputCount : 0;
+    const combo = !!entry && isComboModule(entry.kind);
+    const strip = (dir: 'in' | 'out', n: number, word: number) => (
+      <div className={`ws-leds ${dir}`} title={combo ? (dir === 'in' ? 'Inputs' : 'Outputs') : undefined}>
+        {combo && <i className="ws-leds-lb">{dir === 'in' ? 'I' : 'O'}</i>}
+        {Array.from({ length: n }, (_, i) => (
+          <span key={i} className={(word >>> i) & 1 ? 'on' : ''} />
+        ))}
+      </div>
+    );
     return (
       <div
         key={m.slot}
         className={`ws-module${isActive(active, { kind: 'module', slot: m.slot }) ? ' active' : ''}`}
         onClick={() => api.openModule(m.slot)}
-        title={`${m.catalog} - ${entry?.description ?? ''}`}
+        title={`${m.catalog} - ${entry?.description ?? 'unknown module'}${entry?.embedded ? ' (embedded in the controller)' : ''}`}
       >
         <div className="ws-module-row">
           <span className="slot">[{m.slot}]</span>
           <span className="cat">{m.catalog}</span>
-          <span className="ws-dim desc">{m.description}</span>
+          <span className="ws-dim desc">{m.name ?? m.description}</span>
         </div>
-        {digital && (
-          <div className={`ws-leds ${entry!.kind === 'DI' ? 'in' : 'out'}`}>
-            {Array.from({ length: entry!.size }, (_, i) => (
-              <span key={i} className={(word >>> i) & 1 ? 'on' : ''} />
-            ))}
-          </div>
-        )}
+        {din > 0 && strip('in', din, f?.inputs ?? 0)}
+        {dout > 0 && strip('out', dout, f?.outputs ?? 0)}
       </div>
     );
   });
+
+  const aoiLeaves = aois.length
+    ? aois.map((a) =>
+        leaf(`aoi:${a.name}`, {
+          icon: '◈',
+          label: (
+            <>
+              {a.name}
+              {errAois.has(a.name.toLowerCase()) && (
+                <span className="ws-badge err" title="Verify errors">
+                  e
+                </span>
+              )}
+            </>
+          ),
+          tab: { kind: 'aoi', name: a.name },
+          title: `${a.description ?? a.name} - read-only; kept with the project, not executed in LogixSim`,
+        }),
+      )
+    : [leaf('aoi:none', { icon: '', label: 'none', dim: true, title: 'This project has no Add-On Instructions' })];
 
   return (
     <div className="ws-organizer">
@@ -218,6 +248,14 @@ export function Organizer({ api, active }: Props) {
               }),
             ),
           ),
+        )}
+        {folder(
+          'aois',
+          '◈',
+          <>
+            Add-On Instructions {aois.length > 0 && <span className="ws-dim">({aois.length})</span>}
+          </>,
+          aoiLeaves,
         )}
         {folder('io', '⌸', 'I/O Configuration', [
           folder('bp', '▭', 'Local Backplane', [

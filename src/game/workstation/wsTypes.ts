@@ -5,7 +5,8 @@ import type { Bay } from '../../sim/bay';
 export type WsTab =
   | { kind: 'routine'; program: string; routine: string }
   | { kind: 'tags'; scope: string | null }
-  | { kind: 'module'; slot: number };
+  | { kind: 'module'; slot: number }
+  | { kind: 'aoi'; name: string };
 
 export type ToastKind = 'ok' | 'err' | 'info';
 
@@ -20,6 +21,8 @@ export interface WsApi {
   openRoutine(program: string, routine: string, rung?: number): void;
   openTags(scope: string | null): void;
   openModule(slot: number): void;
+  /** Open an Add-On Instruction definition (read-only viewer) */
+  openAoi(name: string): void;
   addWatch(path: string): void;
   /** Verify result of the current editor project */
   verify: DownloadResult;
@@ -33,6 +36,8 @@ export function tabKey(t: WsTab): string {
       return `t:${t.scope ?? ''}`.toLowerCase();
     case 'module':
       return `m:${t.slot}`;
+    case 'aoi':
+      return `a:${t.name}`.toLowerCase();
   }
 }
 
@@ -44,5 +49,7 @@ export function tabTitle(t: WsTab): string {
       return t.scope ? `Program Tags - ${t.scope}` : 'Controller Tags';
     case 'module':
       return `Module [${t.slot}]`;
+    case 'aoi':
+      return `${t.name} (AOI)`;
   }
 }

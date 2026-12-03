@@ -1,36 +1,54 @@
 /**
- * Bytronic Industrial Control Trainer - the flagship assembly/sorting rig.
+ * Bytronic Industrial Control Trainer - the flagship assembly/sorting rig, set
+ * up as an exact replica of the trainee's project BytronicsMc_1 (controller
+ * "Template", compact controller with embedded I/O: see the rack layout and
+ * src/sim/projects/bytronicsMc1.ts). The bay starts with that project running;
+ * its 15-rung MainRoutine runs the plant unmodified.
  *
  * Physical flow (bay-local metres, Y up, +Z toward the aisle):
  *  - A gravity magazine drops a seeded random mix of metal pegs and plastic rings
- *    onto the upper CHAIN conveyor (back of the bench, runs +X).
- *  - Chain Peg Detect (inductive, mounted just above peg height so flat rings pass
- *    under it) sees metal pegs only; Sort Area Detect (diffuse IR) sees any part.
- *  - The Sorting Solenoid pusher pushes parts off the chain into the inclined
- *    assembly chute (+Z). The chute holds 5 rings; a 6th ring (or any peg) jams
+ *    onto the upper CHAIN conveyor (back of the bench, runs +X). The chain carries
+ *    flight dogs at a fixed pitch (3.6 s of chain travel); the magazine puts at most
+ *    one part in front of each flight, and now and then a flight goes by empty.
+ *  - CHAIN_PEG_DETECT (inductive, mounted just above peg height so flat rings pass
+ *    under it) sees metal pegs only; SORT_AREA_DETECT (diffuse IR) sees any part.
+ *    A peg takes about 1.7 s from the peg sensor until it has left the sort sensor,
+ *    and the part on the next flight reaches the sort sensor about 4.7 s after it.
+ *  - The SORTING_SOLENOID pusher pushes parts off the chain into the inclined
+ *    assembly chute (+Z). The chute holds 6 rings; a 7th ring (or any peg) jams
  *    at the chute mouth: the pusher is stuck until the machine is reset.
  *  - Pegs are deflected at the chain end onto a slide down to the lower BELT
- *    conveyor (front of the bench, runs -X); rings left on the chain drop into a
- *    recirculation tray (counted as ringsMissed).
- *  - The Ring Dispensing Solenoid turns a 45 deg cam escapement at the bottom of
- *    the chute: one ring per cam cycle drops into the hopper above the belt.
- *    A peg passing under the loaded hopper picks the ring up.
- *  - Assembly Detect (fibre thru-beam) and Ring Assembled (capacitive, normally ON,
- *    OFF while a peg with a ring is in front of it) check the assembly.
- *  - The gauging head (Gauge Head Solenoid) lowers onto the part under it and
- *    measures its diameter on Local:5:I.Ch0Data (30.0 mm bare peg, +1.0 mm per
- *    ring, 0-5 V = 30-35 mm; head up reads 35.0 mm). A lowered head holds the part
- *    under it and stops parts behind it.
- *  - The Reject Solenoid pushes parts off the belt into the REJECT bin; everything
- *    else falls off the belt end into the ASSEMBLED bin.
+ *    conveyor (front of the bench, runs -X); rings left on the chain fall off its
+ *    end into the ring overflow tray (counted as ringsOverflow). They never reach
+ *    the belt.
+ *  - The RING_DISPENSING_SOLENOID turns a 45 deg cam escapement at the bottom of
+ *    the chute: one ring per cam cycle drops into the hopper above the belt
+ *    (ASSEMBLY_HOPPER_FULL). A ring arriving at the gate while the cam is open drops
+ *    straight through. A peg passing under the loaded hopper picks the ring up,
+ *    about 6 s after the peg sensor saw it.
+ *  - RING_ASSEMBLED (capacitive, normally ON, OFF while a peg with a ring is in front
+ *    of it) is upstream of ASSEMBLY_DETECT (fibre thru-beam, ON while the beam is
+ *    clear, OFF while a part breaks it), with no overlap: a part has left the ring
+ *    sensor before it breaks the beam.
+ *  - The gauging head (Gauge_Head_Sol) lowers onto the part under it and measures
+ *    its diameter on the analog input (30.0 mm bare peg, +1.0 mm per ring,
+ *    0-5 V = 30-35 mm; head up reads 35.0 mm). A lowered head holds the part
+ *    under it and stops parts behind it. Never energised, it is out of the way.
+ *  - REJECT_AREA_DETECT looks down at the belt in line with the REJECT_SOLENOID
+ *    pusher. The reject pusher is a fast short-stroke cylinder: it ejects a peg into
+ *    the REJECT bin within 60 ms. Everything else falls off the belt end into the
+ *    ASSEMBLED bin.
  *
- * Pneumatic actuators take 150 ms per stroke (spring return when the output is
- * off); conveyors only run while their output is on. A hardwired E-stop removes
- * actuator and motor power regardless of the PLC outputs.
+ * The sort pusher and the gauge head take 150 ms per stroke, the reject pusher
+ * 60 ms (spring return when the output is off); conveyors only run while their
+ * output is on. A hardwired E-stop removes actuator and motor power regardless
+ * of the PLC outputs.
  */
 import { BaseMachine, rng } from '../machineBase';
 import type { FieldIO, MachineDef, PanelControl, SampleProgram } from '../types';
 import type { RungDef } from '../../plc';
+import { sampleProject } from '../rack';
+import { bytronicsMc1Project, COMPACT_EMBEDDED_CONTROLLER, EMBEDDED_AIO, EMBEDDED_DIO } from '../projects/bytronicsMc1';
 
 // ============================================================================ layout
 
@@ -48,17 +66,21 @@ export const BYT = {
   benchTop: 0.78,
   bench: { x0: -2.2, x1: 2.5, z0: -1.75, z1: -0.25 },
   /** Upper chain conveyor: top surface y, centreline z, runs +X from x0 to x1 */
-  chain: { x0: -0.75, x1: 2.05, z: -1.3, y: 1.25, width: 0.09, speed: 0.2 },
+  chain: { x0: -0.75, x1: 2.05, z: -1.3, y: 1.25, width: 0.09, speed: 0.12 },
+  /** Flight dogs on the chain: pitch (3.6 s of chain travel), dog thickness and height */
+  flightPitch: 0.432,
+  dogT: 0.01,
+  dogH: 0.022,
   /** Lower belt conveyor: top surface y, centreline z, runs -X from x0 to x1 */
-  belt: { x0: 2.15, x1: -1.65, z: -0.75, y: 1.0, width: 0.14, speed: 0.22 },
-  /** Magazine (emitter) over the chain */
-  emitX: -0.6,
+  belt: { x0: 2.15, x1: -1.65, z: -0.75, y: 1.0, width: 0.14, speed: 0.2 },
+  /** Magazine (emitter) over the chain: a part reaches the peg sensor about 10 s after it drops */
+  emitX: 0.35,
   /** Inductive chain peg sensor */
-  indX: 1.48,
+  indX: 1.55,
   /** Sort area IR sensor (looks down at the chain) */
-  sortSensorX: 1.6,
+  sortSensorX: 1.7,
   /** Sort pusher / chute / hopper centre */
-  sortX: 1.6,
+  sortX: 1.7,
   /** Pegs are deflected off the chain onto the transfer slide here */
   pegExitX: 1.98,
   /** Transfer slide (x, from chain to belt) */
@@ -66,20 +88,24 @@ export const BYT = {
   /** Inclined assembly chute: mouth at the chain, gate (cam) above the belt */
   chuteMouth: { y: 1.24, z: -1.215 },
   chuteGate: { y: 1.115, z: -0.835 },
-  chutePitch: 0.075,
-  chuteCapacity: 5,
+  chutePitch: 0.072,
+  chuteCapacity: 6,
   /** Ring resting in the hopper (centre) */
   hopper: { y: 1.083, z: -0.75 },
-  beltPegX: 1.85,
-  /** Assembly Detect (thru-beam) and Ring Assembled (capacitive) */
+  beltPegX: 1.88,
+  /** Ring Assembled (capacitive) sensor, upstream of the Assembly Detect thru-beam */
+  capX: 1.2,
+  /** Assembly Detect (fibre thru-beam) */
   asmX: 1.05,
   gaugeX: 0.25,
-  rejectSensorX: -0.72,
+  /** Reject area sensor and reject pusher, in line */
+  rejectSensorX: -0.75,
   rejectX: -0.75,
   /** Bins: centre x/z, floor y, inner half sizes */
   binAssembled: { x: -1.9, z: -0.75, floor: 0.795, hx: 0.15, hz: 0.13, h: 0.12 },
   binReject: { x: -0.75, z: -0.43, floor: 0.795, hx: 0.15, hz: 0.11, h: 0.1 },
-  trayRecirc: { x: 2.26, z: -1.3, floor: 0.795, hx: 0.12, hz: 0.12, h: 0.06 },
+  /** Ring overflow tray under the chain end */
+  trayOverflow: { x: 2.26, z: -1.3, floor: 0.795, hx: 0.12, hz: 0.12, h: 0.06 },
   /** Sort pusher face offset from the chain centreline (+Z) retracted, and stroke */
   sortFace0: -0.065,
   sortStroke: 0.18,
@@ -95,6 +121,8 @@ export const BYT = {
 const CHAIN_LEN = BYT.chain.x1 - BYT.chain.x0;
 const BELT_LEN = BYT.belt.x0 - BYT.belt.x1;
 const EMIT_S = BYT.emitX - BYT.chain.x0;
+/** A flight picks up the next part from the magazine as its dog passes this point */
+const FEED_S = EMIT_S - 0.03;
 const PEG_EXIT_S = BYT.pegExitX - BYT.chain.x0;
 const HOPPER_S = BYT.belt.x0 - BYT.sortX;
 const GAUGE_S = BYT.belt.x0 - BYT.gaugeX;
@@ -106,34 +134,42 @@ const SLIDE_LEN = Math.hypot(SLIDE_B.z - SLIDE_A.z, SLIDE_A.y - SLIDE_B.y);
 const SLIDE_TILT = Math.atan2(SLIDE_A.y - SLIDE_B.y, SLIDE_B.z - SLIDE_A.z);
 const SLIDE_MAX = 3;
 const SLIDE_SPEED = 0.9;
-const CHUTE_LEN = Math.hypot(BYT.chuteGate.z - BYT.chuteMouth.z, BYT.chuteMouth.y - BYT.chuteGate.y);
+export const CHUTE_LEN = Math.hypot(BYT.chuteGate.z - BYT.chuteMouth.z, BYT.chuteMouth.y - BYT.chuteGate.y);
 /** Chute incline (rad): rings in the chute are tilted about X by this angle */
 export const CHUTE_TILT = Math.atan2(BYT.chuteMouth.y - BYT.chuteGate.y, BYT.chuteGate.z - BYT.chuteMouth.z);
-const CHUTE_SLIDE_SPEED = 0.8;
+/** Rings slide down the steep chute quickly: from the mouth to the gate in about 0.22 s */
+const CHUTE_SLIDE_SPEED = 1.8;
 /** Minimum centre distance between queued parts */
 const MIN_PITCH = 0.075;
 const FACE_HALF = 0.045;
 /** Lateral offset at which a part leaves the chain (into the chute) / the belt (into the reject bin) */
 const CHAIN_EXIT_OFF = 0.07;
 const BELT_EXIT_OFF = 0.085;
-/** Stroke time of the pneumatic actuators (s) */
+/** Stroke time of the sort pusher and the gauge head (s) */
 export const STROKE_S = 0.15;
+/** Stroke time of the short-stroke reject pusher (s): a reject pulse of 100 ms ejects the part */
+export const REJECT_STROKE_S = 0.06;
 const CAM_RATE = 45 / STROKE_S;
 /** The ring in the hopper hangs with its upstream (+X) lip low so a passing peg catches it */
 const HOPPER_ROLL = -0.3;
 const CONVEYOR_ACCEL = 2; // m/s^2
 const BIN_VISIBLE = 24;
 const TRAY_VISIBLE = 18;
-/** Emitted part pitch on the chain (m), random in [min, max] */
-const PITCH_MIN = 0.22;
-const PITCH_MAX = 0.42;
+/** Chance that the magazine leaves a flight empty (random kits only) */
+const FEED_GAP = 0.12;
 /** Gauge: probe reading with the head up and per-ring growth */
 const GAUGE_UP_MM = 35;
 const PEG_MM = 30;
 const RING_MM = 1;
 
+/** Distance from a flight dog to the centre of the part it carries. */
+export function flightOffset(kind: 'peg' | 'ring'): number {
+  return BYT.dogT / 2 + (kind === 'peg' ? PART.pegR : PART.ringRo);
+}
+
 // ============================================================================ I/O
 
+/** Input points (embedded discrete I/O, Local:1:I.Data.x). 0..8 as in BytronicsMc_1. */
 export const BYT_IN = {
   chainPeg: 0,
   sortArea: 1,
@@ -150,6 +186,7 @@ export const BYT_IN = {
   estop: 12,
 } as const;
 
+/** Output points (embedded discrete I/O, Local:1:O.Data.x). 0..4 as in BytronicsMc_1. */
 export const BYT_OUT = {
   chain: 0,
   sort: 1,
@@ -166,7 +203,7 @@ export const BYT_OUT = {
 
 export type BytPartKind = 'peg' | 'ring';
 export type BytPartLoc = 'chain' | 'slide' | 'belt' | 'chute' | 'jam' | 'hopper' | 'fly' | 'bin';
-type FlyDest = 'hopper' | 'assembled' | 'reject' | 'recirc';
+type FlyDest = 'hopper' | 'assembled' | 'reject' | 'overflow';
 
 export interface BytPart {
   id: number;
@@ -220,9 +257,11 @@ export interface BytronicState {
   /** Parts falling between stations */
   flying: BytPart[];
   /** Parts lying in the bins (only the most recent are kept for display) */
-  bins: { assembled: BytPart[]; reject: BytPart[]; recirc: BytPart[] };
+  bins: { assembled: BytPart[]; reject: BytPart[]; overflow: BytPart[] };
   /** Next parts in the magazine (bottom first) */
   magazine: BytPartKind[];
+  /** Chain path coordinate of the first flight dog, 0 .. BYT.flightPitch (the others follow at the pitch) */
+  flightPhase: number;
   /** Cumulative conveyor travel (m) for belt/chain texture offsets and sprockets */
   chainTravel: number;
   beltTravel: number;
@@ -251,7 +290,8 @@ export interface BytronicStats extends Record<string, number> {
   ringsSorted: number;
   ringsInChute: number;
   ringsDispensed: number;
-  ringsMissed: number;
+  /** Rings that were not sorted and fell off the chain end into the ring overflow tray */
+  ringsOverflow: number;
   pegsToBelt: number;
   assembled: number;
   rejected: number;
@@ -276,7 +316,7 @@ function newStats(): BytronicStats {
     ringsAtSort: 0,
     ringsSorted: 0,
     ringsDispensed: 0,
-    ringsMissed: 0,
+    ringsOverflow: 0,
     pegsToBelt: 0,
     assembled: 0,
     rejected: 0,
@@ -299,13 +339,11 @@ export class BytronicMachine extends BaseMachine {
   private readonly noise: () => number;
   private queue: BytPartKind[] = [];
   private nextId = 1;
-  private sinceEmit = 0;
-  private nextPitch = 0;
   private camArmed = true;
   private manualOnly = false;
   private ringFalling = false;
   private jamReason = '';
-  private binSlots = { assembled: 0, reject: 0, recirc: 0 };
+  private binSlots = { assembled: 0, reject: 0, overflow: 0 };
 
   constructor(readonly seed = 1) {
     const controls: PanelControl[] = [
@@ -324,8 +362,10 @@ export class BytronicMachine extends BaseMachine {
       jam: null,
       hopper: null,
       flying: [],
-      bins: { assembled: [], reject: [], recirc: [] },
+      bins: { assembled: [], reject: [], overflow: [] },
       magazine: [],
+      // the first flight reaches the magazine about 0.4 s after the chain starts
+      flightPhase: FEED_S - 0.05,
       chainTravel: 0,
       beltTravel: 0,
       chainSpeed: 0,
@@ -380,7 +420,7 @@ export class BytronicMachine extends BaseMachine {
     s.flying.length = 0;
     s.bins.assembled.length = 0;
     s.bins.reject.length = 0;
-    s.bins.recirc.length = 0;
+    s.bins.overflow.length = 0;
     s.jam = null;
     s.hopper = null;
     s.chainSpeed = 0;
@@ -395,15 +435,19 @@ export class BytronicMachine extends BaseMachine {
     this.camArmed = true;
     this.ringFalling = false;
     this.jamReason = '';
-    this.binSlots = { assembled: 0, reject: 0, recirc: 0 };
+    this.binSlots = { assembled: 0, reject: 0, overflow: 0 };
     this.stats = newStats();
     this.alarms = [];
     this.alarmKey = '';
-    this.sinceEmit = 0;
-    this.nextPitch = 0;
     this.manualOnly = false;
     this.queue.length = 0;
     this.refillQueue();
+  }
+
+  /** Drive the panel and sensor inputs from the plant as it stands (no time passes). */
+  prime(io: FieldIO): void {
+    this.writeControls(io);
+    this.sense(io);
   }
 
   // ---------------------------------------------------------------- update
@@ -419,10 +463,10 @@ export class BytronicMachine extends BaseMachine {
     s.chainSpeed = approach(s.chainSpeed, out(BYT_OUT.chain) ? BYT.chain.speed : 0, CONVEYOR_ACCEL * dt);
     s.beltSpeed = approach(s.beltSpeed, out(BYT_OUT.belt) ? BYT.belt.speed : 0, CONVEYOR_ACCEL * dt);
 
-    // ---- pneumatics: 150 ms stroke, spring return; a jammed sort pusher cannot move
+    // ---- pneumatics: 150 ms stroke (reject: 60 ms), spring return; a jammed sort pusher cannot move
     const k = dt / STROKE_S;
     if (!s.jammed) s.sortExt = approach(s.sortExt, out(BYT_OUT.sort) ? 1 : 0, k);
-    s.rejectExt = approach(s.rejectExt, out(BYT_OUT.reject) ? 1 : 0, k);
+    s.rejectExt = approach(s.rejectExt, out(BYT_OUT.reject) ? 1 : 0, dt / REJECT_STROKE_S);
     s.gaugeExt = approach(s.gaugeExt, out(BYT_OUT.gauge) ? 1 : 0, k);
     s.camAngle = approach(s.camAngle, out(BYT_OUT.dispense) ? 45 : 0, CAM_RATE * dt);
 
@@ -451,7 +495,7 @@ export class BytronicMachine extends BaseMachine {
 
   /**
    * The magazine is loaded in kits of 4 pegs + 3 rings in seeded random order: a random
-   * mix where a few pegs find no ring (rejects) and the chute never needs more than 5 rings.
+   * mix where a few pegs find no ring (rejects) and the chute never fills up.
    */
   private refillQueue(): void {
     while (!this.manualOnly && this.queue.length < 8) {
@@ -467,25 +511,32 @@ export class BytronicMachine extends BaseMachine {
     this.state.magazine = this.queue;
   }
 
+  /**
+   * The chain's flight dogs move with the chain. As a dog passes the magazine it
+   * takes the next part (at most one per flight); the random kits now and then
+   * leave a flight empty.
+   */
   private emit(dChain: number): void {
     const s = this.state;
-    if (s.chainSpeed <= 0.01) return;
-    this.sinceEmit += dChain;
-    if (this.sinceEmit < this.nextPitch) return;
-    const last = s.chain[s.chain.length - 1];
-    if (last && last.s < EMIT_S + MIN_PITCH) return;
+    const pitch = BYT.flightPitch;
+    const before = s.flightPhase;
+    s.flightPhase = (before + dChain) % pitch;
+    if (dChain <= 0) return;
+    // distance the nearest dog upstream of the feed point still had to go
+    const gap = (((FEED_S - before) % pitch) + pitch) % pitch;
+    if (gap <= 0 || gap > dChain) return;
+    if (!this.manualOnly && this.mix() < FEED_GAP) return;
     const kind = this.queue.shift();
     if (!kind) return;
     this.refillQueue();
     const p = this.newPart(kind);
     p.loc = 'chain';
-    p.s = EMIT_S;
+    // the part sits in front of the dog (moveChain moves both by this step's travel)
+    p.s = FEED_S - gap + flightOffset(kind);
     this.placeChain(p);
     s.chain.push(p);
     if (kind === 'peg') this.stats.pegsEmitted++;
     else this.stats.ringsEmitted++;
-    this.sinceEmit = 0;
-    this.nextPitch = PITCH_MIN + (PITCH_MAX - PITCH_MIN) * this.mix();
   }
 
   private newPart(kind: BytPartKind): BytPart {
@@ -515,7 +566,7 @@ export class BytronicMachine extends BaseMachine {
       aRoll: 0,
       bTilt: 0,
       bRoll: 0,
-      dest: 'recirc',
+      dest: 'overflow',
     };
   }
 
@@ -548,8 +599,9 @@ export class BytronicMachine extends BaseMachine {
         }
         ns = Math.max(p.s, PEG_EXIT_S);
       } else if (p.kind === 'ring' && ns >= CHAIN_LEN) {
+        // an unsorted ring falls off the chain end into the ring overflow tray
         s.chain.splice(i--, 1);
-        this.launch(p, 'recirc');
+        this.launch(p, 'overflow');
         continue;
       }
       p.s = ns;
@@ -582,7 +634,10 @@ export class BytronicMachine extends BaseMachine {
         s.chute.push(p);
         this.stats.ringsSorted++;
       } else {
-        this.jamAt(p, p.kind === 'ring' ? 'Assembly chute full: 6th ring jammed the sort pusher' : 'Peg pushed into the ring chute: sort pusher jammed');
+        this.jamAt(
+          p,
+          p.kind === 'ring' ? `Assembly chute full (${BYT.chuteCapacity} rings): ring jammed the sort pusher` : 'Peg pushed into the ring chute: sort pusher jammed',
+        );
       }
       if (s.jammed) return;
     }
@@ -738,12 +793,12 @@ export class BytronicMachine extends BaseMachine {
   // ---------------------------------------------------------------- flights and bins
 
   private launch(p: BytPart, dest: Exclude<FlyDest, 'hopper'>): void {
-    const bin = dest === 'assembled' ? BYT.binAssembled : dest === 'reject' ? BYT.binReject : BYT.trayRecirc;
-    const cap = dest === 'recirc' ? TRAY_VISIBLE : BIN_VISIBLE;
+    const bin = dest === 'assembled' ? BYT.binAssembled : dest === 'reject' ? BYT.binReject : BYT.trayOverflow;
+    const cap = dest === 'overflow' ? TRAY_VISIBLE : BIN_VISIBLE;
     const slot = this.binSlots[dest]++ % cap;
-    const h = hash(slot + (dest === 'reject' ? 101 : dest === 'recirc' ? 211 : 7));
+    const h = hash(slot + (dest === 'reject' ? 101 : dest === 'overflow' ? 211 : 7));
     let x: number, y: number, z: number, tilt: number, roll: number;
-    if (dest === 'recirc') {
+    if (dest === 'overflow') {
       // rings lie flat, stacked in a 3 x 3 grid
       const layer = Math.floor(slot / 9);
       const i = slot % 9;
@@ -764,7 +819,7 @@ export class BytronicMachine extends BaseMachine {
       roll = 0;
       p.yaw = (h - 0.5) * 0.25;
     }
-    this.launchTo(p, dest, x, y, z, dest === 'recirc' ? 0.28 : 0.3, tilt, roll);
+    this.launchTo(p, dest, x, y, z, dest === 'overflow' ? 0.28 : 0.3, tilt, roll);
   }
 
   private launchTo(p: BytPart, dest: FlyDest, bx: number, by: number, bz: number, dur: number, bTilt: number, bRoll: number): void {
@@ -833,10 +888,10 @@ export class BytronicMachine extends BaseMachine {
         if (p.kind === 'peg' && p.rings > 0) st.goodInRejectBin++;
         keep(s.bins.reject, p, BIN_VISIBLE);
         return;
-      case 'recirc':
+      case 'overflow':
         p.loc = 'bin';
-        if (p.kind === 'ring') st.ringsMissed++;
-        keep(s.bins.recirc, p, TRAY_VISIBLE);
+        if (p.kind === 'ring') st.ringsOverflow++;
+        keep(s.bins.overflow, p, TRAY_VISIBLE);
         return;
     }
   }
@@ -872,7 +927,7 @@ export class BytronicMachine extends BaseMachine {
       const x = p.x;
       if (p.kind === 'peg' && Math.abs(x - BYT.beltPegX) < r) beltPeg = true;
       if (Math.abs(x - BYT.asmX) < PART.pegR) asmBeam = true;
-      if (p.rings > 0 && Math.abs(x - BYT.asmX) < PART.ringRo + 0.015) capOff = true;
+      if (p.rings > 0 && Math.abs(x - BYT.capX) < PART.ringRo + 0.015) capOff = true;
       if (Math.abs(x - BYT.rejectSensorX) < r) rejectArea = true;
       if (Math.abs(x - BYT.gaugeX) < r) gaugeArea = true;
       if (Math.abs(p.s - GAUGE_S) <= 0.045) {
@@ -891,7 +946,8 @@ export class BytronicMachine extends BaseMachine {
     io.setInput(BYT_IN.sortArea, sortArea);
     io.setInput(BYT_IN.hopperFull, !!s.hopper);
     io.setInput(BYT_IN.ringAssembled, !capOff);
-    io.setInput(BYT_IN.assemblyDetect, asmBeam);
+    // thru-beam receiver: ON while it sees the light, OFF while a part breaks the beam
+    io.setInput(BYT_IN.assemblyDetect, !asmBeam);
     io.setInput(BYT_IN.rejectArea, rejectArea);
     io.setInput(BYT_IN.beltPeg, beltPeg);
     io.setInput(BYT_IN.sortReturn, s.sortExt <= 0.02);
@@ -938,6 +994,7 @@ function hash(n: number): number {
 
 const R = (text: string, comment?: string): RungDef => (comment ? { text, comment } : { text });
 
+/** LogixSim's own sample solution (not the trainee's project), on the renamed I/O. */
 const sample: SampleProgram = {
   tags: [
     { name: 'Running', dataType: 'BOOL', description: 'Line running (start/stop seal-in)' },
@@ -952,6 +1009,7 @@ const sample: SampleProgram = {
     { name: 'Chute_Count', dataType: 'COUNTER', description: 'Rings queued in the assembly chute (CTU on sort, CTD on dispense)' },
     { name: 'Disp_Active', dataType: 'BOOL', description: 'Ring dispense cycle active' },
     { name: 'Disp_Tmr', dataType: 'TIMER', description: 'Ring dispense cycle time' },
+    { name: 'Ring_Seen', dataType: 'BOOL', description: 'The ring sensor saw a ring on the part heading for the thru-beam' },
     { name: 'Asm_OS', dataType: 'BOOL', description: 'One-shot storage' },
     { name: 'Asm_Edge', dataType: 'BOOL', description: 'Part arrived at the assembly check (one scan)' },
     { name: 'Part_Code', dataType: 'DINT', description: '1 = assembled (good), 0 = reject' },
@@ -972,69 +1030,71 @@ const sample: SampleProgram = {
   ],
   rungs: [
     R(
-      'XIC S:FS [MOV 5 Chute_Count.ACC ,OTL Chute_Count.DN ,OTL Peg_Coming ] ;',
-      'POWER-UP. After a download or a change to Run the PLC cannot see what is on the machine, so it assumes the worst: the chute is full (the dispense cycles count it down; a cam stroke with no ring drops nothing) and the next part at the sort area is a peg (it is not pushed; a ring just goes round to the tray). Guessing the other way could push a 6th ring or a peg into the chute and jam it.',
+      'XIC S:FS [MOV 6 Chute_Count.ACC ,OTL Chute_Count.DN ,OTL Peg_Coming ] ;',
+      'POWER-UP. After a download or a change to Run the PLC cannot see what is on the machine, so it assumes the worst: the chute is full (the dispense cycles count it down; a cam stroke with no ring drops nothing) and the next part at the sort area is a peg (it is not pushed; a ring just goes on to the overflow tray). Guessing the other way could push a 7th ring or a peg into the chute and jam it.',
     ),
     R(
-      'XIC Start_PB XIO Running XIC Sort_Fault [RES Track_Ctl ,OTU Sort_Fault ] ;',
+      'XIC START XIO Running XIC Sort_Fault [RES Track_Ctl ,OTU Sort_Fault ] ;',
       'Restarting after a sort fault: the jam was cleared by emptying the machine, so forget the tracked parts and clear the fault. A normal Stop keeps the tracking: the parts stay on the belt in order.',
     ),
     R('XIO Sort_Sol_Return TON Sort_Ret_Tmr 1000 0 ;', 'SORT PUSHER WATCHDOG. The sort pusher must be back home within 1 s.'),
     R(
       'XIC Sort_Ret_Tmr.DN OTL Sort_Fault ;',
-      'Sort pusher stuck (chute jam or stuck solenoid): stop the line and light the red lamp. Start clears it once the pusher is home.',
+      'Sort pusher stuck (chute jam or stuck solenoid): stop the line and light the red lamp. START clears it once the pusher is home.',
     ),
     R(
-      '[XIC Start_PB ,XIC Running ] XIC Stop_PB XIC E_Stop XIO Sort_Fault OTE Running ;',
-      'Start/stop seal-in. Stop_PB and E_Stop are normally closed contacts (ON when healthy).',
+      '[XIC START ,XIC Running ] XIC STOP XIC E_Stop XIO Sort_Fault OTE Running ;',
+      'Start/stop seal-in. STOP and E_Stop are normally closed contacts (ON when healthy).',
     ),
-    R('XIC Running [OTE Chain_Conveyor ,OTE Belt_Conveyor ,OTE Stack_Green ] ;', 'Run both conveyors while the line is running.'),
+    R('XIC Running [OTE CHAIN_CONVEYOR ,OTE BELT_CONVEYOR ,OTE Stack_Green ] ;', 'Run both conveyors while the line is running.'),
     R(
-      'XIC Chain_Peg_Detect OTL Peg_Coming ;',
+      'XIC CHAIN_PEG_DETECT OTL Peg_Coming ;',
       'SORTING. The inductive sensor only sees metal pegs. Remember that the next part to reach the sort area is a peg.',
     ),
     R(
-      'XIC Peg_Coming XIO Chain_Peg_Detect XIC Chain_Conveyor TON Peg_Tmr 800 0 ;',
-      'A peg that has left the inductive sensor reaches the sort area within 0.4 s of chain travel. If no part arrives within 0.8 s, the memory is stale (the power-up guess, or a part taken off the chain).',
+      'XIC Peg_Coming XIO CHAIN_PEG_DETECT XIC CHAIN_CONVEYOR TON Peg_Tmr 1500 0 ;',
+      'A peg that has left the inductive sensor reaches the sort area within 0.8 s of chain travel. If no part arrives within 1.5 s, the memory is stale (the power-up guess, or a part taken off the chain).',
     ),
     R('XIC Peg_Tmr.DN OTU Peg_Coming ;', 'Forget a stale peg memory.'),
-    R('XIC Sort_Area_Detect ONS Sort_OS OTE Sort_Edge ;', 'One-shot when a part arrives at the sort area.'),
+    R('XIC SORT_AREA_DETECT ONS Sort_OS OTE Sort_Edge ;', 'One-shot when a part arrives at the sort area.'),
     R(
       'XIC Sort_Edge XIO Peg_Coming XIC Running XIC Sort_Sol_Return XIO Chute_Count.DN OTL Sort_Req ;',
-      'No peg memory: the part is a ring. Sort it when the pusher is home and the chute holds fewer than 5 rings (a 6th would jam).',
+      'No peg memory: the part is a ring. Sort it when the pusher is home and the chute holds fewer than 6 rings (a 7th would jam).',
     ),
     R('XIC Sort_Edge OTU Peg_Coming ;', 'The part has reached the sort area: clear the peg memory.'),
     R('XIC Sort_Req TON Sort_Tmr 300 0 ;', 'Sort pulse length.'),
-    R('XIC Sort_Req XIO Sort_Tmr.DN OTE Sort_Solenoid ;', 'Fire the sorting solenoid for 300 ms.'),
-    R('XIC Sort_Req CTU Chute_Count 5 0 ;', 'Count every ring pushed into the chute (queue count up).'),
+    R('XIC Sort_Req XIO Sort_Tmr.DN OTE SORTING_SOLENOID ;', 'Fire the sorting solenoid for 300 ms.'),
+    R('XIC Sort_Req CTU Chute_Count 6 0 ;', 'Count every ring pushed into the chute (queue count up).'),
     R('XIC Sort_Tmr.DN OTU Sort_Req ;', 'End of the sort pulse.'),
     R(
-      '[XIO Hopper_Full XIC Running GRT Chute_Count.ACC 0 ,XIC Disp_Active ] XIO Disp_Tmr.DN OTE Disp_Active ;',
+      '[XIO ASSEMBLY_HOPPER_FULL XIC Running GRT Chute_Count.ACC 0 ,XIC Disp_Active ] XIO Disp_Tmr.DN OTE Disp_Active ;',
       'DISPENSING. Start a dispense cycle when the hopper is empty and rings are queued in the chute.',
     ),
     R('XIC Disp_Active TON Disp_Tmr 1200 0 ;', 'Dispense cycle time (gives the ring time to drop into the hopper).'),
     R(
-      'XIC Disp_Active LES Disp_Tmr.ACC 800 OTE Ring_Dispense_Sol ;',
-      'Turn the 45 degree cam and hold it open for 800 ms: one ring drops into the hopper. A ring sorted into an empty chute needs about 0.6 s to slide down to the cam, so a shorter pulse would miss it and the queue count would fall behind the rings in the chute.',
+      'XIC Disp_Active LES Disp_Tmr.ACC 800 OTE RING_DISPENSING_SOLENOID ;',
+      'Turn the 45 degree cam and hold it open for 800 ms: one ring drops into the hopper. A ring sorted into an empty chute needs about 0.3 s to reach the cam, so it is caught by the same cam stroke and the queue count stays right.',
     ),
-    R('XIC Disp_Active CTD Chute_Count 5 0 ;', 'One ring less in the chute (queue count down).'),
-    R('XIC Assembly_Detect ONS Asm_OS OTE Asm_Edge ;', 'ASSEMBLY CHECK. One-shot when a part breaks the thru-beam.'),
+    R('XIC Disp_Active CTD Chute_Count 6 0 ;', 'One ring less in the chute (queue count down).'),
     R(
-      'XIC Asm_Edge [XIO Ring_Assembled MOV 1 Part_Code ,XIC Ring_Assembled MOV 0 Part_Code ] ;',
-      'Ring_Assembled is normally ON and goes OFF for a peg with a ring: 1 = assembled, 0 = reject.',
+      'XIO RING_ASSEMBLED OTL Ring_Seen ;',
+      'ASSEMBLY CHECK. RING_ASSEMBLED (capacitive) is normally ON and goes OFF while a peg with a ring passes it, just before the thru-beam: remember it.',
     ),
+    R('XIO ASSEMBLY_DETECT ONS Asm_OS OTE Asm_Edge ;', 'One-shot when a part breaks the thru-beam (ASSEMBLY_DETECT is ON while the beam is clear).'),
+    R('XIC Asm_Edge [XIC Ring_Seen MOV 1 Part_Code ,XIO Ring_Seen MOV 0 Part_Code ] ;', '1 = assembled (the ring sensor saw a ring on this part), 0 = reject.'),
     R('XIC Asm_Edge FFL Part_Code Track[0] Track_Ctl 16 0 ;', 'Load the result into the tracking FIFO (parts stay in order on the belt).'),
     R('XIC Asm_Edge [EQU Part_Code 1 ADD Good_Parts 1 Good_Parts ,EQU Part_Code 0 ADD Bad_Parts 1 Bad_Parts ] ;', 'Production counters.'),
+    R('XIC Asm_Edge OTU Ring_Seen ;', 'Ready for the next part.'),
     R('XIC Gauge_Area_Detect ONS Gauge_OS OTL Gauge_Req ;', 'GAUGING. A part arrives under the gauging head.'),
     R('XIC Gauge_Req TON Gauge_Tmr 500 0 ;', 'Gauging cycle time.'),
     R('XIC Gauge_Req XIO Gauge_Tmr.DN OTE Gauge_Head_Sol ;', 'Lower the head onto the part (it holds the part while measuring).'),
     R('XIC Gauge_Req GEQ Gauge_Tmr.ACC 350 MOV Gauge_Head Gauge_mm ;', 'Read the diameter once the head has settled (0-5 V = 30-35 mm).'),
     R('XIC Gauge_Tmr.DN [SUB Gauge_mm 30.0 Gauge_Rings ,OTU Gauge_Req ] ;', 'Rings on the part = diameter - 30 mm (1 mm per ring). Raise the head.'),
-    R('XIC Reject_Area_Detect ONS Rej_OS OTE Rej_Edge ;', 'REJECT. One-shot when a part arrives at the reject station.'),
+    R('XIC REJECT_AREA_DETECT ONS Rej_OS OTE Rej_Edge ;', 'REJECT. One-shot when a part arrives at the reject station.'),
     R('XIC Rej_Edge FFU Track[0] Part_Out Track_Ctl 16 0 ;', 'Unload the oldest tracked part (an empty FIFO returns 0: reject).'),
     R('XIC Rej_Edge EQU Part_Out 0 OTL Reject_Req ;', 'Unassembled part: reject it.'),
     R('XIC Reject_Req TON Reject_Tmr 300 0 ;', 'Reject pulse length.'),
-    R('XIC Reject_Req XIO Reject_Tmr.DN OTE Reject_Solenoid ;', 'Fire the reject solenoid for 300 ms.'),
+    R('XIC Reject_Req XIO Reject_Tmr.DN OTE REJECT_SOLENOID ;', 'Fire the reject solenoid for 300 ms.'),
     R('XIC Reject_Tmr.DN OTU Reject_Req ;', 'End of the reject pulse.'),
     R('[XIC Chute_Count.DN ,XIO Running XIO Sort_Fault XIC E_Stop ] OTE Stack_Amber ;', 'STACK LIGHT. Amber: chute full, or line stopped and ready to start.'),
     R('[XIC Sort_Fault ,XIO E_Stop ] OTE Stack_Red ;', 'Red: sort pusher fault, or the E-stop is pressed (E_Stop is N/C: OFF when pressed).'),
@@ -1043,36 +1103,46 @@ const sample: SampleProgram = {
 
 // ============================================================================ definition
 
+/** The trainee's original project: its controller and embedded I/O are the bay's hardware. */
+const REPLICA = bytronicsMc1Project();
+const slotOf = (catalog: string): number => REPLICA.modules!.find((m) => m.catalog === catalog)!.slot;
+
+export const BYTRONICS_MC1_PRESET_ID = 'bytronicsMc1';
+export const LAB10_PRESET_ID = 'lab10Sample';
+
 export const bytronicDef: MachineDef = {
   kind: 'bytronic',
   title: 'Bytronic Industrial Control Trainer',
   description:
-    'Peg and ring assembly line. A chain conveyor carries a random mix of metal pegs and plastic rings past an inductive sensor to the sort area, ' +
-    'where rings are pushed into an inclined assembly chute (5 rings max; a 6th jams the sort pusher). Pegs transfer to the belt conveyor and pick up a ring ' +
-    'released into the hopper by the 45 deg cam. The assembly is checked (thru-beam + capacitive), gauged (0-5 V = 30-35 mm) and unassembled parts are rejected. ' +
-    'Additions to the standard I/O: E-stop (input 12, N/C, also hardwired) and a stack light on outputs 6-8 (green/amber/red).',
+    "Replicates BytronicsMc_1, the trainee's original project. The bay has its controller Template (compact controller with embedded I/O, " +
+    '16 in / 16 out on Local:1 and 4 analog in / 2 analog out on Local:2), and its 15-rung MainRoutine runs the trainer unmodified. ' +
+    'Peg and ring assembly line. A chain conveyor with flight dogs carries a random mix of metal pegs and plastic rings past an inductive sensor to the sort area, ' +
+    'where rings are pushed into an inclined assembly chute (6 rings max; a 7th jams the sort pusher; unsorted rings fall into the overflow tray). Pegs transfer to the ' +
+    'belt conveyor and pick up a ring released into the hopper by the 45 deg cam. The assembly is checked (capacitive ring sensor, then a thru-beam), gauged ' +
+    '(0-5 V = 30-35 mm) and unassembled pegs are rejected. Extra points on the embedded I/O: pusher home switches (inputs 9, 10), gauge area (11), ' +
+    'E-stop (input 12, N/C, also hardwired), gauge head (output 5) and a stack light on outputs 6-8 (green/amber/red).',
   io: {
     inputs: [
-      { point: 0, tag: 'Chain_Peg_Detect', description: 'Chain peg detect (inductive, metal pegs only)' },
-      { point: 1, tag: 'Sort_Area_Detect', description: 'Sort area detect (diffuse IR)' },
-      { point: 2, tag: 'Hopper_Full', description: 'Assembly hopper full' },
-      { point: 3, tag: 'Ring_Assembled', description: 'Ring assembled (capacitive, normally ON, OFF for an assembled part)' },
-      { point: 4, tag: 'Assembly_Detect', description: 'Assembly detect (fibre-optic thru-beam)' },
-      { point: 5, tag: 'Reject_Area_Detect', description: 'Reject area detect' },
-      { point: 6, tag: 'Start_PB', description: 'Start pushbutton (N/O)' },
-      { point: 7, tag: 'Stop_PB', description: 'Stop pushbutton (N/C)' },
-      { point: 8, tag: 'Belt_Peg_Detect', description: 'Belt peg detect' },
+      { point: 0, tag: 'CHAIN_PEG_DETECT', description: 'Chain peg detect (inductive, metal pegs only)' },
+      { point: 1, tag: 'SORT_AREA_DETECT', description: 'Sort area detect (diffuse IR, ON when a part is at the sort station)' },
+      { point: 2, tag: 'ASSEMBLY_HOPPER_FULL', description: 'Assembly hopper full (a ring is waiting in the hopper)' },
+      { point: 3, tag: 'RING_ASSEMBLED', description: 'Ring assembled (capacitive, normally ON, OFF while a peg with a ring passes)' },
+      { point: 4, tag: 'ASSEMBLY_DETECT', description: 'Assembly detect (fibre-optic thru-beam, ON while clear, OFF when a part breaks the beam)' },
+      { point: 5, tag: 'REJECT_AREA_DETECT', description: 'Reject area detect (ON when a part is at the reject pusher)' },
+      { point: 6, tag: 'START', description: 'Start pushbutton (N/O)' },
+      { point: 7, tag: 'STOP', description: 'Stop pushbutton (N/C)' },
+      { point: 8, tag: 'BELT_PEG_DETECT', description: 'Belt peg detect' },
       { point: 9, tag: 'Sort_Sol_Return', description: 'Sort solenoid returned' },
       { point: 10, tag: 'Reject_Sol_Return', description: 'Reject solenoid returned' },
       { point: 11, tag: 'Gauge_Area_Detect', description: 'Gauging head area detect' },
       { point: 12, tag: 'E_Stop', description: 'Emergency stop (N/C, ON when healthy; also hardwired to actuator power)' },
     ],
     outputs: [
-      { point: 0, tag: 'Chain_Conveyor', description: 'Chain conveyor motor' },
-      { point: 1, tag: 'Sort_Solenoid', description: 'Sorting solenoid' },
-      { point: 2, tag: 'Ring_Dispense_Sol', description: 'Ring dispensing solenoid (45 deg cam)' },
-      { point: 3, tag: 'Reject_Solenoid', description: 'Reject solenoid' },
-      { point: 4, tag: 'Belt_Conveyor', description: 'Belt conveyor motor' },
+      { point: 0, tag: 'CHAIN_CONVEYOR', description: 'Chain conveyor motor' },
+      { point: 1, tag: 'SORTING_SOLENOID', description: 'Sorting solenoid' },
+      { point: 2, tag: 'RING_DISPENSING_SOLENOID', description: 'Ring dispensing solenoid (45 deg cam)' },
+      { point: 3, tag: 'REJECT_SOLENOID', description: 'Reject solenoid' },
+      { point: 4, tag: 'BELT_CONVEYOR', description: 'Belt conveyor motor' },
       { point: 5, tag: 'Gauge_Head_Sol', description: 'Gauging head solenoid' },
       { point: 6, tag: 'Stack_Green', description: 'Stack light green' },
       { point: 7, tag: 'Stack_Amber', description: 'Stack light amber' },
@@ -1082,4 +1152,26 @@ export const bytronicDef: MachineDef = {
   },
   create: (seed = 1) => new BytronicMachine(seed),
   sample,
+  rack: {
+    controller: { name: REPLICA.controller.name, catalog: REPLICA.controller.catalog ?? COMPACT_EMBEDDED_CONTROLLER },
+    modules: REPLICA.modules!,
+    slots: { di: slotOf(EMBEDDED_DIO), do: slotOf(EMBEDDED_DIO), ai: slotOf(EMBEDDED_AIO), ao: slotOf(EMBEDDED_AIO) },
+    // the gauge amplifier puts out 0-5 V for 30-35 mm whatever the project configures
+    deviceScaling: true,
+  },
+  presets: [
+    {
+      id: BYTRONICS_MC1_PRESET_ID,
+      name: 'BytronicsMc_1',
+      description: "The trainee's original project (controller Template), imported unchanged from their project archive.",
+      project: bytronicsMc1Project,
+      default: true,
+    },
+    {
+      id: LAB10_PRESET_ID,
+      name: 'Lab 10 sample',
+      description: 'LogixSim sample solution: sorts, assembles, gauges and rejects',
+      project: () => sampleProject(bytronicDef),
+    },
+  ],
 };

@@ -4,11 +4,12 @@
  */
 import { Runtime } from '../core/runtime';
 import { PlcMajorFault } from '../core/faults';
-import { TagDatabase, type Scope, type TagProblem } from '../core/tags';
+import { TagDatabase, type Scope, type TagDef, type TagProblem } from '../core/tags';
 import { compileRef, isRefError } from '../core/refs';
 import { parseTagPath, ParseError } from '../expr/parser';
 import { validateName } from '../core/names';
 import { IOSystem } from './io';
+import { addOnInstructionNames, aoiNotExecutableMessage, verifyAddOnInstructions } from './aoi';
 import type { ProgramDef, ProjectDef, TaskDef } from './project';
 import { getRoutineCompiler, registerRoutineCompiler, type CompiledRoutine, type RoutineCompileEnv, type VerifyError } from './routines';
 import { compileLadderRoutine } from '../ladder/compile';
@@ -62,15 +63,38 @@ export function compileProject(def: ProjectDef): CompileResult {
   const rt = new Runtime();
   const db = new TagDatabase(rt);
 
-  // Data types
-  for (const m of db.types.defineUDTs(def.dataTypes ?? [])) err({ message: m });
+  // Data types (a UDT member typed with an AOI gets the AOI message instead of "unknown data type")
+  const aoiNames = addOnInstructionNames(def);
+  const udtAoiMessages = new Map<string, string>();
+  if (aoiNames.size)
+    for (const u of def.dataTypes ?? [])
+      for (const m of u?.members ?? []) {
+        const aoi = typeof m?.dataType === 'string' ? aoiNames.get(m.dataType.toLowerCase()) : undefined;
+        if (aoi)
+          udtAoiMessages.set(
+            `Data type '${u.name}': member '${m.name}' has unknown data type '${m.dataType}'`,
+            `Data type '${u.name}': member '${m.name}' has the Add-On Instruction '${aoi}' as its data type. ${aoiNotExecutableMessage(aoi)}`,
+          );
+      }
+  for (const m of db.types.defineUDTs(def.dataTypes ?? [])) err({ message: udtAoiMessages.get(m) ?? m });
 
   // I/O modules
   for (const p of IOSystem.createModuleTags(db, def.modules ?? [])) err({ message: `I/O slot ${p.slot}: ${p.message}`, slot: p.slot });
 
+  // Add-On Instruction definitions (verified and kept, never executed)
+  all.push(...verifyAddOnInstructions(def, db.types));
+
   // Controller tags
   const problems: TagProblem[] = [];
-  for (const t of def.tags ?? []) db.createTag(db.controller, t, problems);
+  /** A tag whose data type is an AOI cannot be created: report it clearly instead of "Undefined data type". */
+  const aoiTagType = (scope: Scope, t: TagDef): boolean => {
+    if (!aoiNames.size || !t || t.alias || typeof t.dataType !== 'string' || db.types.has(t.dataType)) return false;
+    const aoi = aoiNames.get(t.dataType.toLowerCase());
+    if (!aoi) return false;
+    problems.push({ scope: scope.name, tag: t.name, message: `data type '${t.dataType}' is an Add-On Instruction. ${aoiNotExecutableMessage(aoi)}` });
+    return true;
+  };
+  for (const t of def.tags ?? []) if (!aoiTagType(db.controller, t)) db.createTag(db.controller, t, problems);
 
   // Programs and program tags
   const progNames = new Set<string>();
@@ -81,7 +105,7 @@ export function compileProject(def: ProjectDef): CompileResult {
     if (progNames.has(key)) err({ message: `Duplicate program '${p.name}'`, program: p.name });
     progNames.add(key);
     const scope = db.addProgramScope(p.name);
-    for (const t of p.tags ?? []) db.createTag(scope, t, problems);
+    for (const t of p.tags ?? []) if (!aoiTagType(scope, t)) db.createTag(scope, t, problems);
   }
   for (const p of problems) all.push(tagErr(p));
 
@@ -171,6 +195,7 @@ export function compileProject(def: ProjectDef): CompileResult {
       getRoutine: (name) => routines.get(name.toLowerCase()),
       errors: all,
       onDownload: (fn) => downloadHooks.push(fn),
+      addOnInstructions: aoiNames,
     };
     for (const r of p.routines) {
       const compiler = getRoutineCompiler(r.type);

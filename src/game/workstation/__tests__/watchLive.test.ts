@@ -7,6 +7,8 @@ import { readLive, writeLive, existsLive } from '../live';
 import { describeOperand } from '../operandInfo';
 import { addWatch, getWatch, removeWatch, setWatch, DEFAULT_WATCH } from '../watch';
 import { BAY_LAYOUT } from '../../../sim/world';
+import { defaultPreset } from '../../../sim/presets';
+import { bytronicsMc1Project } from '../../../sim/projects/bytronicsMc1';
 
 describe('watch lists', () => {
   it('adds without duplicates (case-insensitive) and removes', () => {
@@ -24,15 +26,22 @@ describe('watch lists', () => {
 });
 
 describe('default watch lists', () => {
-  it('every bay starts with a watch list whose paths all read from the running sample', () => {
+  it("every bay starts with a watch list whose paths all read from the bay's running default project", () => {
     for (const b of BAY_LAYOUT) {
       const list = getWatch(b.id);
       expect(list, b.id).toEqual(DEFAULT_WATCH[b.kind]);
       expect(list.length).toBeGreaterThan(0);
       const c = new Controller();
-      expect(c.download(sampleProject(MACHINES[b.kind])).ok).toBe(true);
+      const res = c.download(defaultPreset(MACHINES[b.kind]).project());
+      expect(res.errors.map((e) => e.message), b.id).toEqual([]);
       for (const path of list) expect(readLive(c, path), `${b.id} ${path}`).not.toBeUndefined();
     }
+  });
+
+  it('the bytronic watch list reads the BytronicsMc_1 tags', () => {
+    const c = new Controller();
+    expect(c.download(bytronicsMc1Project()).ok).toBe(true);
+    for (const path of DEFAULT_WATCH.bytronic) expect(readLive(c, path), path).not.toBeUndefined();
   });
 });
 

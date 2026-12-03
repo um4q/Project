@@ -4,7 +4,8 @@
  * BytronicView.
  */
 import * as THREE from 'three';
-import { BYT, CHUTE_TILT, PART, BYT_IN, BYT_OUT } from '../../../sim/machines/bytronic';
+import { BYT, CHUTE_TILT, PART, BYT_IN, BYT_OUT, bytronicDef } from '../../../sim/machines/bytronic';
+import { ioTags } from '../../../sim/rack';
 import { Kit, type V3 } from './kit';
 import { MAT } from './materials';
 
@@ -29,25 +30,93 @@ export const STACK_Y = { green: 1.49, amber: 1.555, red: 1.62 };
 /** LVDT amplifier display on the gauge bridge front post (screen face centre) */
 export const GAUGE_DISPLAY = { x: BYT.gaugeX, y: 1.2, z: belt.z + 0.2535 };
 /** Nameplate on the front rail of the bench */
-export const NAMEPLATE = { x: -1.32, y: 0.69, z: bench.z1 - 0.07 + 0.0225, w: 0.56, h: 0.06 };
+export const NAMEPLATE = { x: -1.375, y: 0.69, z: bench.z1 - 0.07 + 0.0225, w: 0.56, h: 0.06 };
+
+/** One line of a station sign: a wired I/O point (tag and address), or plain text. */
+export interface SignLine {
+  text: string;
+  /** I/O address printed after the tag, e.g. 'Local:1:I.Data.0' */
+  addr?: string;
+  /** What is wired to the point, printed when the project has no tag for it, e.g. 'Reject return' */
+  device?: string;
+  /** The project has no tag for this point: `text` names the device and is printed dimmed */
+  noTag?: boolean;
+}
 
 export interface StationSign {
   x: number;
+  /** Plate width (m) */
+  w: number;
   title: string;
-  lines: string[];
+  lines: SignLine[];
 }
 
-/** Station signs on the bench front rail, under the station they name (I/O addresses as in the I/O map). */
+/** Address of each point of the machine's I/O sheet on the bay's rack (by its I/O sheet tag name). */
+const ADDRESS = new Map(ioTags(bytronicDef).map((t) => [t.name, t.alias ?? '']));
+const io = (tag: string, device: string): SignLine => ({ text: tag, addr: ADDRESS.get(tag), device });
+const note = (text: string): SignLine => ({ text });
+
+/**
+ * Station signs on the bench front rail, under the station they name: the
+ * wired I/O points with their addresses. The tag printed for a point is the
+ * one the bay's project uses (see signLines); the names here are the
+ * machine's I/O sheet names (BytronicsMc_1's for points it uses).
+ */
 export const STATION_SIGNS: StationSign[] = [
-  { x: -1.9, title: 'ASSEMBLED', lines: ['Peg + ring falls off', 'the belt end into', 'the green bin'] },
-  { x: -0.75, title: 'REJECT', lines: [`I:${BYT_IN.rejectArea} Reject_Area_Detect`, `O:${BYT_OUT.reject} Reject_Solenoid`, `I:${BYT_IN.rejectReturn} Reject_Sol_Return`] },
-  { x: 0.25, title: 'GAUGE', lines: [`I:${BYT_IN.gaugeArea} Gauge_Area_Detect`, `O:${BYT_OUT.gauge} Gauge_Head_Sol`, 'AI:0 Gauge_Head 30-35 mm'] },
-  { x: 1.05, title: 'ASSEMBLY CHECK', lines: [`I:${BYT_IN.assemblyDetect} Assembly_Detect`, `I:${BYT_IN.ringAssembled} Ring_Assembled`, '(OFF = ring on peg)'] },
-  { x: 1.62, title: 'SORT / CHUTE', lines: [`I:${BYT_IN.chainPeg} Chain_Peg  I:${BYT_IN.sortArea} Sort_Area`, `O:${BYT_OUT.sort} Sort_Sol  I:${BYT_IN.sortReturn} Return`, `O:${BYT_OUT.dispense} Dispense  I:${BYT_IN.hopperFull} Hopper_Full`] },
-  { x: 2.2, title: 'CONVEYORS', lines: [`O:${BYT_OUT.chain} Chain_Conveyor`, `O:${BYT_OUT.belt} Belt_Conveyor`, `I:${BYT_IN.beltPeg} Belt_Peg_Detect`] },
+  { x: -1.9, w: 0.42, title: 'ASSEMBLED', lines: [note('Peg + ring falls off'), note('the belt end into'), note('the green bin')] },
+  {
+    x: -0.75,
+    w: 0.62,
+    title: 'REJECT',
+    lines: [io('REJECT_AREA_DETECT', 'Reject sensor'), io('REJECT_SOLENOID', 'Reject solenoid'), io('Reject_Sol_Return', 'Reject return'), note('Pusher in line with the sensor')],
+  },
+  {
+    x: 0.25,
+    w: 0.62,
+    title: 'GAUGE',
+    lines: [io('Gauge_Area_Detect', 'Gauge sensor'), io('Gauge_Head_Sol', 'Gauge solenoid'), io('Gauge_Head', 'Gauge head'), note('0-5 V = 30-35 mm')],
+  },
+  {
+    x: 0.98,
+    w: 0.6,
+    title: 'ASSEMBLY CHECK',
+    lines: [io('RING_ASSEMBLED', 'Ring sensor'), note('  OFF = ring on the peg'), io('ASSEMBLY_DETECT', 'Assembly beam'), note('  OFF = beam broken')],
+  },
+  {
+    x: 1.62,
+    w: 0.66,
+    title: 'SORT / RING CHUTE (6)',
+    lines: [
+      io('CHAIN_PEG_DETECT', 'Chain peg sensor'),
+      io('SORT_AREA_DETECT', 'Sort sensor'),
+      io('SORTING_SOLENOID', 'Sort solenoid'),
+      io('Sort_Sol_Return', 'Sort return'),
+      io('RING_DISPENSING_SOLENOID', 'Ring dispenser'),
+      io('ASSEMBLY_HOPPER_FULL', 'Hopper sensor'),
+    ],
+  },
+  {
+    x: 2.22,
+    w: 0.5,
+    title: 'CONVEYORS',
+    lines: [io('CHAIN_CONVEYOR', 'Chain motor'), io('BELT_CONVEYOR', 'Belt motor'), io('BELT_PEG_DETECT', 'Belt peg sensor'), note('Unsorted rings: overflow tray')],
+  },
 ];
-/** Sign plate size and placement: hangs under the front edge of the bench top, clear of the trim and in front of the legs */
-export const SIGN = { w: 0.5, h: 0.2, y: TOP - 0.16, z: bench.z1 - 0.006 };
+
+/**
+ * A sign's lines for a project (see aliasesByAddress): each wired point shows
+ * the tag the project aliases to its address, or "<device> (no tag)" when the
+ * project has none, so the sign never names a tag the program does not have.
+ */
+export function signLines(sign: StationSign, aliases: ReadonlyMap<string, string>): SignLine[] {
+  return sign.lines.map((l) => {
+    if (!l.addr) return l;
+    const tag = aliases.get(l.addr.toLowerCase());
+    return tag ? { ...l, text: tag } : { ...l, text: `${l.device ?? l.text} (no tag)`, noTag: true };
+  });
+}
+/** Sign plate height and placement: hangs under the front edge of the bench top, clear of the trim and in front of the legs */
+export const SIGN = { h: 0.25, y: TOP - 0.18, z: bench.z1 - 0.006 };
 
 export interface LedDef {
   pos: V3;
@@ -348,16 +417,16 @@ function buildStations(k: Kit): void {
   photo(k, [BYT.beltPegX, sy, z + 0.09], '-z', BYT_IN.beltPeg);
   k.bar('dark', [BYT.beltPegX, belt.y - 0.005, z + 0.105], [BYT.beltPegX, sy - 0.012, z + 0.105], 0.012);
 
-  // assembly check: fibre thru-beam pair + capacitive ring sensor
+  // assembly check: capacitive ring sensor (low, sees the ring round the peg's foot), then the fibre thru-beam pair
+  const cx = BYT.capX;
+  prox(k, [cx, belt.y + 0.009, z + 0.09], '-z', BYT_IN.ringAssembled);
+  k.bar('dark', [cx, belt.y - 0.005, z + 0.155], [cx, belt.y + 0.009, z + 0.155], 0.014);
   const ax = BYT.asmX;
   const by = belt.y + 0.045;
   photo(k, [ax, by, z - 0.105], '+z', null);
   photo(k, [ax, by, z + 0.105], '-z', BYT_IN.assemblyDetect);
   k.bar('dark', [ax, belt.y - 0.005, z - 0.12], [ax, by - 0.015, z - 0.12], 0.012);
-  // receiver bracket beside the capacitive sensor
-  k.bar('dark', [ax + 0.026, belt.y - 0.005, z + 0.12], [ax + 0.026, by, z + 0.12], 0.012);
-  k.bar('dark', [ax + 0.026, by, z + 0.12], [ax + 0.011, by, z + 0.12], 0.01);
-  prox(k, [ax, belt.y + 0.009, z + 0.09], '-z', BYT_IN.ringAssembled);
+  k.bar('dark', [ax, belt.y - 0.005, z + 0.12], [ax, by - 0.015, z + 0.12], 0.012);
 
   // gauging station: bridge, slide body, display
   const gx = BYT.gaugeX;
@@ -391,7 +460,7 @@ function buildStations(k: Kit): void {
   const sx = BYT.rejectSensorX;
   const ay = 1.2;
   const pz = z + 0.17;
-  const px = sx + 0.17;
+  const px = sx + 0.2;
   k.bar('dark', [px, TOP, pz], [px, ay + 0.012, pz], 0.025);
   k.box('dark', 0.08, 0.01, 0.08, px, TOP + 0.005, pz);
   k.bar('dark', [px, ay, pz], [sx, ay, pz], 0.02);
@@ -469,7 +538,7 @@ function buildBins(k: Kit): void {
   k.tote('binGreen', a.x, a.floor, a.z, a.hx, a.hz, a.h);
   const r = BYT.binReject;
   k.tote('binRed', r.x, r.floor, r.z, r.hx, r.hz, r.h);
-  const t = BYT.trayRecirc;
+  const t = BYT.trayOverflow;
   k.tote('binGrey', t.x, t.floor, t.z, t.hx, t.hz, t.h);
   // discharge chute from the belt end into the assembled bin
   const x0 = belt.x1 - 0.02;

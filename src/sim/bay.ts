@@ -1,10 +1,10 @@
 /**
- * A bay: one machine, its controller (standard rack) and the project in the
- * bay's workstation editor.
+ * A bay: one machine, its controller and rack (see MachineDef.rack) and the
+ * project in the bay's workstation editor.
  */
-import { Controller, scaleToEngineering, type DownloadResult, type ProjectDef } from '../plc';
-import type { FieldIO, Machine, MachineDef } from './types';
-import { SLOT, sampleProject, starterProject } from './rack';
+import { Controller, scaleToEngineering, scaleToSignal, type DownloadResult, type ProjectDef, type VerifyError } from '../plc';
+import type { FieldIO, Machine, MachineDef, RackLayout } from './types';
+import { rackLayout, rackMismatches, sampleProject, starterProject } from './rack';
 import { defaultPreset, findPreset } from './presets';
 
 /** Fixed physics step in ms. */
@@ -28,6 +28,8 @@ export class Bay {
   /** True when `project` has edits that are not downloaded yet */
   dirty = false;
   readonly io: FieldIO;
+  /** The bay's controller and rack as installed (the hardware the machine is wired to) */
+  readonly rack: RackLayout;
 
   constructor(
     readonly id: string,
@@ -36,17 +38,8 @@ export class Bay {
     readonly seed = 1,
   ) {
     this.machine = def.create(seed);
-    const io = this.controller.io;
-    this.io = {
-      getOutput: (p) => io.getOutput(SLOT.DO, p),
-      setInput: (p, on) => io.setInput(SLOT.DI, p, on),
-      getInput: (p) => io.getInput(SLOT.DI, p),
-      setAnalogIn: (ch, eng) => io.setAnalogInputEng(SLOT.AI, ch, eng),
-      getAnalogOut: (ch) => {
-        const cfg = io.channelConfig(SLOT.AO, ch);
-        return cfg ? scaleToEngineering(cfg, io.getAnalogOutput(SLOT.AO, ch)).value : 0;
-      },
-    };
+    this.rack = rackLayout(def);
+    this.io = fieldIO(this.controller, def, this.rack);
     this.project = defaultPreset(def).project();
   }
 
@@ -55,15 +48,30 @@ export class Bay {
   }
 
   /**
+   * Where a project does not fit this bay's controller and rack (wrong
+   * controller type, or a module the rack does not have in that slot). A
+   * download of such a project is refused. Empty when it fits.
+   */
+  hardwareErrors(project: ProjectDef = this.project): VerifyError[] {
+    return rackMismatches(project, this.rack);
+  }
+
+  /**
    * Download the editor project, optionally going to Run afterwards. Switches
-   * to Program mode first (clearing a fault) like a technician would.
+   * to Program mode first (clearing a fault) like a technician would. A
+   * project made for other hardware (see hardwareErrors) is refused before
+   * the controller is touched, so it keeps running what it has.
    */
   download(project: ProjectDef = this.project, thenRun = false): DownloadResult {
+    const hw = this.hardwareErrors(project);
+    if (hw.length) return { ok: false, errors: hw, warnings: [] };
     const c = this.controller;
     if (c.mode === 'FAULTED') c.clearFault();
     if (c.mode === 'RUN') c.setMode('PROGRAM');
     const res = c.download(project);
     if (res.ok) {
+      // the sensors are live before the first scan
+      this.machine.prime?.(this.io);
       this.project = structuredClone(project);
       this.dirty = false;
       if (thenRun) c.setMode('RUN');
@@ -133,4 +141,29 @@ export class Bay {
       return false;
     }
   }
+}
+
+/** The machine's view of the rack: its points on the slots the layout names. */
+function fieldIO(controller: Controller, def: MachineDef, rack: RackLayout): FieldIO {
+  const io = controller.io;
+  const { di, do: dout, ai, ao } = rack.slots;
+  const device = rack.deviceScaling === true;
+  const inPoint = (ch: number) => def.io.analogIn?.find((a) => a.channel === ch);
+  const outPoint = (ch: number) => def.io.analogOut?.find((a) => a.channel === ch);
+  return {
+    getOutput: (p) => io.getOutput(dout, p),
+    setInput: (p, on) => io.setInput(di, p, on),
+    getInput: (p) => io.getInput(di, p),
+    setAnalogIn: (ch, eng) => {
+      if (ai === undefined) return;
+      const pt = device ? inPoint(ch) : undefined;
+      if (pt) io.setAnalogInput(ai, ch, scaleToSignal(pt, eng).value);
+      else io.setAnalogInputEng(ai, ch, eng);
+    },
+    getAnalogOut: (ch) => {
+      if (ao === undefined) return 0;
+      const pt = device ? outPoint(ch) : undefined;
+      return pt ? scaleToEngineering(pt, io.getAnalogOutput(ao, ch)).value : io.getAnalogOutputEng(ao, ch);
+    },
+  };
 }

@@ -262,3 +262,7 @@
 .ws-watch.compact .ws-watch-add input {
   max-width: none;
 }
+.tb-savefile b {
+  color: #fff;
+  font-weight: 600;
+}

@@ -33,8 +33,8 @@ const RACK: ModuleDef[] = [
 const rack = (extra: Partial<LadderSetup> = {}): LadderSetup => ({ modules: RACK, rungs: ['NOP ;'], ...extra });
 
 describe('module catalog', () => {
-  it('has the four training modules', () => {
-    expect(MODULE_CATALOG.map((m) => m.catalog)).toEqual(['LX-IQ16', 'LX-OB16', 'LX-IF4', 'LX-OF2']);
+  it('has the four training modules and the two embedded combination modules', () => {
+    expect(MODULE_CATALOG.map((m) => m.catalog)).toEqual(['LX-IQ16', 'LX-OB16', 'LX-IF4', 'LX-OF2', 'LX-E16DIO', 'LX-E4AI2AO']);
     expect(catalogEntry('lx-iq16')?.kind).toBe('DI');
     expect(catalogEntry('LX-OB16')?.kind).toBe('DO');
     expect(catalogEntry('LX-IF4')?.size).toBe(4);

@@ -418,11 +418,24 @@ export function wallSignTexture(lines: string[], bg: string, fg: string, w = 512
 
 // ---------------------------------------------------------------- equipment faces
 
+/** One module front on the rack face strip. */
+export interface RackFaceSlot {
+  name: string;
+  sub: string;
+  /** Width in metres */
+  w: number;
+  color: string;
+  /** Slot number printed above the LED window (default: its index in the strip) */
+  slot?: number;
+  /** LED window captions under each half of the window, e.g. ['IN', 'OUT'] for a combination module */
+  captions?: string[];
+}
+
 /**
  * The rack's module fronts as one texture strip: controller (slot 0) then the
- * six I/O modules. `slots` gives each module's catalog name and width in metres.
+ * I/O modules. `slots` gives each module's catalog name and width in metres.
  */
-export function rackFaceTexture(slots: { name: string; sub: string; w: number; color: string }[], h: number): THREE.CanvasTexture {
+export function rackFaceTexture(slots: RackFaceSlot[], h: number): THREE.CanvasTexture {
   const PPM = 1600;
   const total = slots.reduce((s, m) => s + m.w, 0);
   const { canvas, ctx } = makeCanvas(total * PPM, h * PPM);
@@ -461,7 +474,13 @@ export function rackFaceTexture(slots: { name: string; sub: string; w: number; c
       ctx.fillStyle = '#7d8790';
       ctx.font = `600 11px ${FONT}`;
       ctx.textAlign = 'center';
-      ctx.fillText(`SLOT ${i}`, x + w / 2, H * 0.03 + 4);
+      ctx.fillText(`SLOT ${m.slot ?? i}`, x + w / 2, H * 0.03 + 4);
+      const caps = m.captions ?? [];
+      caps.forEach((c, k) => {
+        ctx.fillStyle = '#9aa4ad';
+        ctx.font = `700 10px ${FONT}`;
+        ctx.fillText(c, x + 6 + ((w - 12) * (k + 0.5)) / caps.length, H * 0.475);
+      });
     }
     x += w;
   });

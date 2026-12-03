@@ -1,10 +1,10 @@
-/** Instanced, per-frame parts of the Bytronic view: workpieces and indicator LEDs. */
+/** Instanced, per-frame parts of the Bytronic view: workpieces, chain flight dogs and indicator LEDs. */
 import { useLayoutEffect, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Bay } from '../../../sim/bay';
 import { BYT, PART, type BytPart, type BytronicState } from '../../../sim/machines/bytronic';
-import { LED_GEO, PEG_GEO, PEG_MAT, RING_GEO, RING_MAT } from './materials';
+import { LED_GEO, MAT, PEG_GEO, PEG_MAT, RING_GEO, RING_MAT } from './materials';
 import type { LedDef } from './rig';
 
 const MAX_PEGS = 160;
@@ -57,7 +57,7 @@ export function BytronicParts({ bay }: { bay: Bay }) {
     for (const p of s.flying) put(p);
     for (const p of s.bins.assembled) put(p);
     for (const p of s.bins.reject) put(p);
-    for (const p of s.bins.recirc) put(p);
+    for (const p of s.bins.overflow) put(p);
     if (s.jam) put(s.jam);
     if (s.hopper) put(s.hopper);
 
@@ -138,4 +138,28 @@ export function BytronicLeds({ bay, leds }: { bay: Bay; leds: LedDef[] }) {
       <meshBasicMaterial toneMapped={false} />
     </instancedMesh>
   );
+}
+
+const CHAIN_LEN = BYT.chain.x1 - BYT.chain.x0;
+const MAX_DOGS = Math.ceil(CHAIN_LEN / BYT.flightPitch) + 1;
+/** Flight dog: a low cross bar on the chain links, the part rides in front of it */
+const DOG_GEO = new THREE.BoxGeometry(BYT.dogT, BYT.dogH, BYT.chain.width * 0.92);
+
+/** The chain's flight dogs on the top run, placed from the chain's flight phase every frame. */
+export function ChainFlights({ bay }: { bay: Bay }) {
+  const ref = useRef<THREE.InstancedMesh>(null!);
+  useFrame(() => {
+    const m = ref.current;
+    if (!m) return;
+    const s = bay.machine.state as BytronicState;
+    let n = 0;
+    // dogs turn round the sprockets just past the chain ends
+    for (let sp = s.flightPhase; sp <= CHAIN_LEN + 0.01 && n < MAX_DOGS; sp += BYT.flightPitch) {
+      _m.makeTranslation(BYT.chain.x0 + sp, BYT.chain.y + BYT.dogH / 2, BYT.chain.z);
+      m.setMatrixAt(n++, _m);
+    }
+    m.count = n;
+    m.instanceMatrix.needsUpdate = true;
+  });
+  return <instancedMesh ref={ref} args={[DOG_GEO, MAT.steel, MAX_DOGS]} frustumCulled={false} castShadow />;
 }

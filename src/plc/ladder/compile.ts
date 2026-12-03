@@ -31,6 +31,7 @@ import { isNumericType } from '../core/datatypes';
 import { FAULT } from '../core/faults';
 import { copyInto, convert, type StructValue, type TypeInfo } from '../core/values';
 import { validateName } from '../core/names';
+import { aoiNotExecutableMessage } from '../engine/aoi';
 
 // ----------------------------------------------------------------------------- operand compilation
 
@@ -558,7 +559,8 @@ export function compileLadderRoutine(rdef: RoutineDef, env: RoutineCompileEnv): 
       }
       const idef = getInstruction(el.mnemonic);
       if (!idef) {
-        routineErr(r, `Unknown instruction '${el.mnemonic}'`, id);
+        const aoi = env.addOnInstructions?.get(el.mnemonic.toLowerCase());
+        routineErr(r, aoi ? aoiNotExecutableMessage(aoi) : `Unknown instruction '${el.mnemonic}'`, id);
         return (rin) => rin;
       }
       // placement rules

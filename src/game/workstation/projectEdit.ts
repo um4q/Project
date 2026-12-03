@@ -18,6 +18,7 @@ import {
   type TagDef,
 } from '../../plc';
 import { outputGroupStart } from './ladderLayout';
+import { validateProjectShape } from '../../sim/saves';
 
 const lc = (s: string) => s.toLowerCase();
 
@@ -272,20 +273,7 @@ export function routineAsText(rungs: RungDef[]): string {
 
 /** Basic shape check of an imported .lsim.json project. Returns an error message or null. */
 export function validateProjectJson(obj: unknown): string | null {
-  if (!obj || typeof obj !== 'object') return 'The file is not a LogixSim project (not a JSON object)';
-  const o = obj as Partial<ProjectDef>;
-  if (!o.controller || typeof o.controller !== 'object' || typeof o.controller.name !== 'string') return 'The file has no controller';
-  if (!Array.isArray(o.tasks)) return 'The file has no task list';
-  if (!Array.isArray(o.programs) || !o.programs.length) return 'The file has no programs';
-  for (const prog of o.programs) {
-    if (!prog || typeof prog.name !== 'string' || !Array.isArray(prog.routines)) return 'A program in the file is malformed';
-    for (const r of prog.routines) {
-      if (!r || typeof r.name !== 'string') return `A routine in program ${prog.name} is malformed`;
-      if (r.type === 'RLL' && !Array.isArray((r as RLLRoutineDef).rungs)) return `Routine ${r.name} has no rungs list`;
-    }
-  }
-  if (o.tags !== undefined && !Array.isArray(o.tags)) return 'The controller tag list is malformed';
-  return null;
+  return validateProjectShape(obj);
 }
 
 // ---------------------------------------------------------------------------- quick fix

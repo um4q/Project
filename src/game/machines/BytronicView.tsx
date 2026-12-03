@@ -1,17 +1,19 @@
 /**
- * 3D view of the Bytronic Industrial Control Trainer in the bay-local frame
- * (Y up, metres, +Z toward the aisle). Static rig geometry is merged per material;
- * conveyors, pushers, the gauging head, the cam, the stack light, LEDs and parts
- * are animated from bay.machine.state and the bay I/O in useFrame (read only).
+ * 3D view of the Bytronic Industrial Control Trainer (the BytronicsMc_1 replica)
+ * in the bay-local frame (Y up, metres, +Z toward the aisle). Static rig geometry
+ * is merged per material; conveyors and their flight dogs, pushers, the gauging
+ * head, the cam, the stack light, LEDs and parts are animated from
+ * bay.machine.state and the bay I/O in useFrame (read only).
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Bay } from '../../sim/bay';
 import { BYT, BYT_IN, BYT_OUT, type BytronicState } from '../../sim/machines/bytronic';
-import { buildRig, CAM_AXIS, GAUGE_BEAM_Y, GAUGE_DISPLAY, NAMEPLATE, REJECT_BODY, SIGN, SORT_BODY, STACK_Y, STATION_SIGNS } from './bytronic/rig';
+import { aliasesByAddress } from '../../sim/rack';
+import { buildRig, CAM_AXIS, GAUGE_BEAM_Y, GAUGE_DISPLAY, NAMEPLATE, REJECT_BODY, SIGN, SORT_BODY, STACK_Y, STATION_SIGNS, signLines } from './bytronic/rig';
 import { BEAM_MAT, LENS, MAGAZINE_MAT, MAT, beltTexture, chainTexture, nameplateTexture, stationSignTexture, textCanvas } from './bytronic/materials';
-import { BytronicLeds, BytronicParts } from './bytronic/dynamic';
+import { BytronicLeds, BytronicParts, ChainFlights } from './bytronic/dynamic';
 
 const CHAIN_LINK = 0.04;
 const BELT_TILE = 0.2;
@@ -27,6 +29,9 @@ const HEAD_GEO = new THREE.BoxGeometry(0.06, 0.022, 0.05);
 const TIP_GEO = new THREE.CylinderGeometry(0.004, 0.004, 0.014, 8);
 const HEAD_ROD_GEO = new THREE.CylinderGeometry(0.007, 0.007, 0.12, 10);
 const FINGER_GEO = new THREE.BoxGeometry(0.05, 0.008, 0.01);
+
+/** The project whose tag names the station signs print: the downloaded one, else the editor's. */
+const signProject = (bay: Bay) => bay.controller.project ?? bay.project;
 
 export function BytronicView({ bay }: { bay: Bay }) {
   const rig = useMemo(() => buildRig(), []);
@@ -52,19 +57,22 @@ export function BytronicView({ bay }: { bay: Bay }) {
     const map = nameplateTexture();
     return { map, material: new THREE.MeshStandardMaterial({ map, roughness: 0.4, metalness: 0.2 }) };
   }, []);
-  const signs = useMemo(
-    () =>
-      STATION_SIGNS.map((sg) => {
-        const map = stationSignTexture(sg.title, sg.lines, SIGN.w, SIGN.h);
-        // a little self-light keeps the print readable in the shadow of the bench top
-        const material = new THREE.MeshStandardMaterial({ map, roughness: 0.55, metalness: 0, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.3 });
-        return { x: sg.x, map, material };
-      }),
-    [],
-  );
+  // station signs print the tags of the project the bay runs (redrawn when another one is downloaded)
+  const signs = useMemo(() => {
+    const project = signProject(bay);
+    const aliases = aliasesByAddress(project);
+    const list = STATION_SIGNS.map((sg) => {
+      const lines = signLines(sg, aliases);
+      const map = stationSignTexture(sg.title, lines, sg.w, SIGN.h);
+      // a little self-light keeps the print readable in the shadow of the bench top
+      const material = new THREE.MeshStandardMaterial({ map, roughness: 0.55, metalness: 0, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.3 });
+      return { sign: sg, x: sg.x, w: sg.w, map, material, shown: JSON.stringify(lines) };
+    });
+    return { list, project };
+  }, [bay]);
   useEffect(
     () => () => {
-      for (const sg of signs) {
+      for (const sg of signs.list) {
         sg.map.dispose();
         sg.material.dispose();
       }
@@ -100,6 +108,24 @@ export function BytronicView({ bay }: { bay: Bay }) {
   useFrame((state) => {
     const s = bay.machine.state as BytronicState;
     const io = bay.io;
+    // station signs follow the project's tag names
+    const project = signProject(bay);
+    if (project !== signs.project) {
+      signs.project = project;
+      const aliases = aliasesByAddress(project);
+      for (const sg of signs.list) {
+        const lines = signLines(sg.sign, aliases);
+        const shown = JSON.stringify(lines);
+        if (shown === sg.shown) continue;
+        sg.shown = shown;
+        const map = stationSignTexture(sg.sign.title, lines, sg.w, SIGN.h);
+        sg.map.dispose();
+        sg.map = map;
+        sg.material.map = map;
+        sg.material.emissiveMap = map;
+        sg.material.needsUpdate = true;
+      }
+    }
     // gauge amplifier readout (redrawn at most 8 times per second, only when it changes)
     const now = state.clock.elapsedTime;
     if (now - display.last > 0.125) {
@@ -137,8 +163,8 @@ export function BytronicView({ bay }: { bay: Bay }) {
     head.current.position.y = BYT.belt.y + 0.07 + BYT.gaugeTravel * (1 - s.gaugeHead);
     // dispense cam
     cam.current.rotation.x = -(s.camAngle * Math.PI) / 180;
-    // fibre thru-beam visible while unbroken
-    beam.current.visible = !io.getInput(BYT_IN.assemblyDetect);
+    // fibre thru-beam visible while unbroken (ASSEMBLY_DETECT is ON while the receiver sees the light)
+    beam.current.visible = io.getInput(BYT_IN.assemblyDetect);
     // stack light
     const outs = [BYT_OUT.green, BYT_OUT.amber, BYT_OUT.red];
     const lens = [LENS.green, LENS.amber, LENS.red];
@@ -233,12 +259,13 @@ export function BytronicView({ bay }: { bay: Bay }) {
         <boxGeometry args={[NAMEPLATE.w, NAMEPLATE.h, 0.004]} />
       </mesh>
       {/* station signs with their I/O on the bench front rail */}
-      {signs.map((sg) => (
+      {signs.list.map((sg) => (
         <mesh key={sg.x} position={[sg.x, SIGN.y, SIGN.z]} material={sg.material}>
-          <boxGeometry args={[SIGN.w, SIGN.h, 0.004]} />
+          <boxGeometry args={[sg.w, SIGN.h, 0.004]} />
         </mesh>
       ))}
 
+      <ChainFlights bay={bay} />
       <BytronicLeds bay={bay} leds={rig.leds} />
       <BytronicParts bay={bay} />
     </group>

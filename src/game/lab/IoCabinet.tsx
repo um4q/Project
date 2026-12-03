@@ -1,21 +1,25 @@
 /**
  * The bay's I/O cabinet: a floor-standing enclosure with a glass door (opens
- * with E) and the standard rack on a DIN rail - controller in slot 0 with
+ * with E) and the bay's rack on a DIN rail, as its rack layout describes it
+ * (MachineDef.rack): the standard rack is the controller in slot 0 with
  * RUN / FORCE / OK / FAULT LEDs, then LX-IQ16, LX-OB16, LX-IQ16, LX-OB16,
- * LX-IF4, LX-OF2 with per-point LEDs read live from the controller's I/O.
+ * LX-IF4, LX-OF2; a compact controller with embedded I/O shows its embedded
+ * cards (16 in / 16 out with both LED rows, 4 AI / 2 AO). Per-point LEDs are
+ * read live from the controller's I/O.
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { catalogEntry, hasAnalogInputs, hasAnalogOutputs, hasDigitalInputs, hasDigitalOutputs, type ModuleKind } from '../../plc';
 import type { Bay } from '../../sim/bay';
-import { SLOT } from '../../sim/rack';
+import type { RackLayout } from '../../sim/types';
 import type { InteractTarget } from '../interaction';
 import { Interactable, useOccluder } from './Interactable';
 import { GeoBuilder } from './geo';
 import { BAY_FURNITURE } from './layout';
 import { LAB_MAT } from './materials';
 import { LED_GEO } from './ControlPanel';
-import { rackFaceTexture, wallSignTexture } from './textures';
+import { rackFaceTexture, wallSignTexture, type RackFaceSlot } from './textures';
 
 const C = BAY_FURNITURE.cabinet;
 const W = C.w;
@@ -29,35 +33,111 @@ export const RACK = {
   modH: 0.25,
   modD: 0.13,
   x0: -0.262,
-  slots: [
-    { name: 'LX-L32', sub: 'CONTROLLER', w: 0.15, color: '#262b31' },
-    { name: 'LX-IQ16', sub: '24V DC IN', w: 0.06, color: '#30363d' },
-    { name: 'LX-OB16', sub: '24V DC OUT', w: 0.06, color: '#30363d' },
-    { name: 'LX-IQ16', sub: 'SPARE IN', w: 0.06, color: '#30363d' },
-    { name: 'LX-OB16', sub: 'SPARE OUT', w: 0.06, color: '#30363d' },
-    { name: 'LX-IF4', sub: 'ANALOG IN', w: 0.06, color: '#2f3a44' },
-    { name: 'LX-OF2', sub: 'ANALOG OUT', w: 0.06, color: '#2f3a44' },
-  ],
+  /** Module widths: controller, single-function module, embedded 16 in / 16 out card, embedded analog card */
+  ctrlW: 0.15,
+  modW: 0.06,
+  dioW: 0.1,
+  aioW: 0.07,
 } as const;
 const FACE_Z = PLATE_Z + 0.005 + RACK.modD;
 /** LED pitch scales with the module height */
 const K = RACK.modH / 0.2;
 /** 24 V power supply on the upper rail */
 const PSU = { x: 0.2, y: 1.58 };
-const TOTAL_W = RACK.slots.reduce((s, m) => s + m.w, 0);
 
-/** x of the left edge of slot i (cabinet-local). */
-function slotX(i: number): number {
+/** One slot of the rack as drawn. */
+interface RackSlotVis extends RackFaceSlot {
+  slot: number;
+  /** Module kind; undefined for the controller (slot 0) */
+  kind?: ModuleKind;
+  inputs: number;
+  outputs: number;
+  /** Left edge (cabinet-local x) */
+  x: number;
+}
+
+interface RackVis {
+  key: string;
+  slots: RackSlotVis[];
+  totalW: number;
+}
+
+const SUB: Record<ModuleKind, string> = {
+  DI: '24V DC IN',
+  DO: '24V DC OUT',
+  DIO: '16 IN / 16 OUT',
+  AI: 'ANALOG IN',
+  AO: 'ANALOG OUT',
+  AIO: '4 AI / 2 AO',
+};
+
+/** The rack as the cabinet draws it: controller, then the layout's modules in slot order. */
+function rackVis(layout: RackLayout): RackVis {
+  const shortCatalog = (c: string) => c.split(/\s+/)[0];
+  const name = layout.controller.name;
+  const slots: RackSlotVis[] = [
+    {
+      slot: 0,
+      name: shortCatalog(layout.controller.catalog),
+      sub: name.length <= 14 ? name : 'CONTROLLER',
+      w: RACK.ctrlW,
+      color: '#262b31',
+      inputs: 0,
+      outputs: 0,
+      x: 0,
+    },
+  ];
+  for (const m of [...layout.modules].sort((a, b) => a.slot - b.slot)) {
+    const e = catalogEntry(m.catalog);
+    if (!e) continue;
+    const spare = /^spare/i.test(m.description ?? '');
+    const w = e.kind === 'DIO' ? RACK.dioW : e.kind === 'AIO' ? RACK.aioW : RACK.modW;
+    slots.push({
+      slot: m.slot,
+      name: e.catalog,
+      sub: spare ? (e.kind === 'DI' ? 'SPARE IN' : e.kind === 'DO' ? 'SPARE OUT' : SUB[e.kind]) : SUB[e.kind],
+      w,
+      color: e.kind === 'DI' || e.kind === 'DO' || e.kind === 'DIO' ? '#30363d' : '#2f3a44',
+      captions: e.kind === 'DIO' ? ['IN', 'OUT'] : e.kind === 'AIO' ? ['AI', 'AO'] : undefined,
+      kind: e.kind,
+      inputs: e.inputCount,
+      outputs: e.outputCount,
+      x: 0,
+    });
+  }
   let x = RACK.x0;
-  for (let k = 0; k < i; k++) x += RACK.slots[k].w;
-  return x;
+  for (const sl of slots) {
+    sl.x = x;
+    x += sl.w;
+  }
+  const key = slots.map((sl) => `${sl.slot}:${sl.name}:${sl.sub}`).join('|');
+  return { key, slots, totalW: x - RACK.x0 };
 }
 
 // ---------------------------------------------------------------- shared resources
 
-let rackFaceMat: THREE.MeshStandardMaterial | null = null;
-function rackFaceMaterial(): THREE.MeshStandardMaterial {
-  return (rackFaceMat ??= new THREE.MeshStandardMaterial({ map: rackFaceTexture(RACK.slots.map((s) => ({ ...s })), RACK.modH), roughness: 0.6, metalness: 0.05 }));
+/** Rack face materials and module bodies per rack (bays with the same rack share them). */
+const rackFaceMats = new Map<string, THREE.MeshStandardMaterial>();
+function rackFaceMaterial(rack: RackVis): THREE.MeshStandardMaterial {
+  let m = rackFaceMats.get(rack.key);
+  if (!m) {
+    const faces = rack.slots.map(({ name, sub, w, color, slot, captions }) => ({ name, sub, w, color, slot, captions }));
+    m = new THREE.MeshStandardMaterial({ map: rackFaceTexture(faces, RACK.modH), roughness: 0.6, metalness: 0.05 });
+    rackFaceMats.set(rack.key, m);
+  }
+  return m;
+}
+const moduleGeos = new Map<string, THREE.BufferGeometry>();
+/** Module bodies on the rail and the end cap (vertex-coloured, one geometry per rack). */
+function moduleBodies(rack: RackVis): THREE.BufferGeometry {
+  let geo = moduleGeos.get(rack.key);
+  if (geo) return geo;
+  const g = new GeoBuilder();
+  for (const sl of rack.slots) g.box(sl.x + sl.w / 2, RACK.railY, PLATE_Z + 0.005 + RACK.modD / 2, sl.w - 0.002, RACK.modH, RACK.modD, sl.color);
+  g.box(RACK.x0 + rack.totalW + 0.006, RACK.railY, PLATE_Z + 0.005 + RACK.modD / 2, 0.012, RACK.modH * 0.96, RACK.modD * 0.96, '#1d2024');
+  geo = g.build();
+  moduleGeos.set(rack.key, geo);
+  return geo;
 }
 let warnMat: THREE.MeshStandardMaterial | null = null;
 function warningMaterial(): THREE.MeshStandardMaterial {
@@ -68,7 +148,7 @@ const PLANE = new THREE.PlaneGeometry(1, 1);
 const DOOR_HIT = new THREE.BoxGeometry(W, H - PLINTH, 0.04);
 
 let cabinetGeo: THREE.BufferGeometry | null = null;
-/** Static cabinet + interior (identical for every bay, built once). */
+/** Static cabinet + interior without the rack modules (identical for every bay, built once). */
 function cabinetStatic(): THREE.BufferGeometry {
   if (cabinetGeo) return cabinetGeo;
   const g = new GeoBuilder();
@@ -96,13 +176,7 @@ function cabinetStatic(): THREE.BufferGeometry {
   // 24 V power supply on the upper rail
   g.box(PSU.x, PSU.y, PLATE_Z + 0.005 + 0.055, 0.12, 0.12, 0.11, '#9aa2a8');
   g.box(PSU.x, PSU.y + 0.03, PLATE_Z + 0.005 + 0.111, 0.08, 0.03, 0.002, '#3a4046');
-  // modules (bodies; fronts are a textured plane)
-  RACK.slots.forEach((s, i) => {
-    const x = slotX(i) + s.w / 2;
-    g.box(x, RACK.railY, PLATE_Z + 0.005 + RACK.modD / 2, s.w - 0.002, RACK.modH, RACK.modD, s.color);
-  });
-  // end cap
-  g.box(slotX(RACK.slots.length) + 0.006, RACK.railY, PLATE_Z + 0.005 + RACK.modD / 2, 0.012, RACK.modH * 0.96, RACK.modD * 0.96, '#1d2024');
+  // the modules on the rack rail are per bay (see moduleBodies)
   // circuit breakers on the upper rail
   for (let i = 0; i < 8; i++) {
     const x = -0.24 + i * 0.022;
@@ -155,13 +229,14 @@ interface LedSpec {
   read: (bay: Bay, blink: boolean) => boolean;
 }
 
-function ledSpecs(): LedSpec[] {
+function ledSpecs(rack: RackVis): LedSpec[] {
   const out: LedSpec[] = [];
   const top = RACK.railY + RACK.modH / 2;
   const z = FACE_Z + 0.0015;
   // controller
-  const cx = slotX(0);
-  const cw = RACK.slots[0].w;
+  const ctl0 = rack.slots[0];
+  const cx = ctl0.x;
+  const cw = ctl0.w;
   const ctl: [string, string, LedSpec['read']][] = [
     ['RUN', '#33e06a', (b) => b.controller.mode === 'RUN'],
     ['FORCE', '#ffb020', (b, k) => b.controller.forcesActive || (b.controller.io.hasForces && k)],
@@ -169,57 +244,57 @@ function ledSpecs(): LedSpec[] {
     ['FAULT', '#ff3b30', (b, k) => b.controller.mode === 'FAULTED' && k],
   ];
   ctl.forEach(([, color, read], i) => out.push({ x: cx + cw * 0.22 + (i % 2) * cw * 0.12, y: top - 0.024 * K - Math.floor(i / 2) * 0.014 * K, z, r: 0.0038, color, read }));
-  // digital modules: 2 columns x 8 rows
-  const digital: { slot: number; kind: 'in' | 'out'; color: string }[] = [
-    { slot: SLOT.DI, kind: 'in', color: '#ffc21a' },
-    { slot: SLOT.DO, kind: 'out', color: '#ffc21a' },
-    { slot: SLOT.DI_SPARE, kind: 'in', color: '#ffc21a' },
-    { slot: SLOT.DO_SPARE, kind: 'out', color: '#ffc21a' },
-  ];
-  for (const d of digital) {
-    const mx = slotX(d.slot) + RACK.slots[d.slot].w / 2;
-    for (let p = 0; p < 16; p++) {
+  /** 2 columns x 8 rows of point LEDs centred at x */
+  const digital = (x: number, slot: number, n: number, dir: 'in' | 'out') => {
+    for (let p = 0; p < n; p++) {
       const col = p < 8 ? -1 : 1;
       const row = p % 8;
       const bit = p;
-      const slot = d.slot;
       out.push({
-        x: mx + col * 0.012,
+        x: x + col * 0.012,
         y: top - 0.022 * K - row * 0.0092 * K,
         z,
         r: 0.0032,
-        color: d.color,
+        color: '#ffc21a',
         read:
-          d.kind === 'in'
+          dir === 'in'
             ? (b) => (((b.controller.io.slot(slot)?.inputs ?? 0) >>> bit) & 1) === 1
             : (b) => (((b.controller.io.slot(slot)?.outputs ?? 0) >>> bit) & 1) === 1,
       });
     }
-  }
-  // analog modules: one LED per channel (signal present)
-  for (const [slot, n, kind] of [
-    [SLOT.AI, 4, 'in'],
-    [SLOT.AO, 2, 'out'],
-  ] as const) {
-    const mx = slotX(slot) + RACK.slots[slot].w / 2;
+  };
+  /** One LED per analog channel (signal present), in a column at x */
+  const analog = (x: number, slot: number, n: number, dir: 'in' | 'out') => {
     for (let ch = 0; ch < n; ch++) {
       out.push({
-        x: mx - 0.012,
+        x,
         y: top - 0.024 * K - ch * 0.014 * K,
         z,
         r: 0.003,
         color: '#33e06a',
         read: (b) => {
           const f = b.controller.io.slot(slot);
-          const v = kind === 'in' ? f?.analogIn[ch] : f?.analogOut[ch];
+          const v = dir === 'in' ? f?.analogIn[ch] : f?.analogOut[ch];
           return (v ?? 0) > 0.05;
         },
       });
     }
-  }
-  // module OK LEDs (green while a project is bound)
-  for (let s = 1; s < RACK.slots.length; s++) {
-    const mx = slotX(s) + RACK.slots[s].w / 2;
+  };
+  for (const sl of rack.slots) {
+    if (!sl.kind) continue;
+    const mx = sl.x + sl.w / 2;
+    const k = sl.kind;
+    if (k === 'DIO') {
+      digital(mx - sl.w / 4, sl.slot, sl.inputs, 'in');
+      digital(mx + sl.w / 4, sl.slot, sl.outputs, 'out');
+    } else if (hasDigitalInputs(k)) digital(mx, sl.slot, sl.inputs, 'in');
+    else if (hasDigitalOutputs(k)) digital(mx, sl.slot, sl.outputs, 'out');
+    else if (k === 'AIO') {
+      analog(mx - 0.016, sl.slot, sl.inputs, 'in');
+      analog(mx + 0.016, sl.slot, sl.outputs, 'out');
+    } else if (hasAnalogInputs(k)) analog(mx - 0.012, sl.slot, sl.inputs, 'in');
+    else if (hasAnalogOutputs(k)) analog(mx - 0.012, sl.slot, sl.outputs, 'out');
+    // module OK LED (green while a project is bound)
     out.push({ x: mx, y: top - 0.009 * K, z, r: 0.0028, color: '#33e06a', read: (b) => b.controller.project !== null });
   }
   // power supply DC OK
@@ -229,9 +304,9 @@ function ledSpecs(): LedSpec[] {
   return out;
 }
 
-function RackLeds({ bay }: { bay: Bay }) {
+function RackLeds({ bay, rack }: { bay: Bay; rack: RackVis }) {
   const ref = useRef<THREE.InstancedMesh>(null);
-  const specs = useMemo(() => ledSpecs(), []);
+  const specs = useMemo(() => ledSpecs(rack), [rack]);
   const colors = useMemo(() => specs.map((s) => ({ on: new THREE.Color(s.color), off: new THREE.Color(s.color).multiplyScalar(0.09) })), [specs]);
   useEffect(() => {
     const m = ref.current;
@@ -262,6 +337,7 @@ function RackLeds({ bay }: { bay: Bay }) {
 // ---------------------------------------------------------------- component
 
 export function IoCabinet({ bay }: { bay: Bay }) {
+  const rack = useMemo(() => rackVis(bay.rack), [bay]);
   const door = useRef<THREE.Group>(null);
   const shell = useRef<THREE.Mesh>(null);
   useOccluder(shell);
@@ -286,8 +362,9 @@ export function IoCabinet({ bay }: { bay: Bay }) {
   return (
     <group position={[C.x, 0, C.z]}>
       <mesh ref={shell} geometry={cabinetStatic()} material={LAB_MAT.painted()} castShadow receiveShadow />
-      <mesh geometry={PLANE} material={rackFaceMaterial()} position={[RACK.x0 + TOTAL_W / 2, RACK.railY, FACE_Z]} scale={[TOTAL_W, RACK.modH, 1]} />
-      <RackLeds bay={bay} />
+      <mesh geometry={moduleBodies(rack)} material={LAB_MAT.painted()} castShadow receiveShadow />
+      <mesh geometry={PLANE} material={rackFaceMaterial(rack)} position={[RACK.x0 + rack.totalW / 2, RACK.railY, FACE_Z + 0.0006]} scale={[rack.totalW, RACK.modH, 1]} />
+      <RackLeds bay={bay} rack={rack} />
       <Interactable target={target}>
         <group ref={door} position={[-W / 2, PLINTH, DEP / 2 + 0.013]}>
           <mesh geometry={doorStatic()} material={LAB_MAT.painted()} />

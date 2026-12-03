@@ -437,6 +437,36 @@
   color: #9fb0c2;
   font-size: 12px;
 }
+.ls-pause-save {
+  color: #b7c4d1;
+  font-size: 13px;
+}
+.ls-pause-save b {
+  color: #fff;
+}
+.ls-pause-mod {
+  color: #f2c230;
+}
+.ls-btn-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #a9b8c8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ls-pause-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(242, 194, 48, 0.12);
+  border-left: 3px solid #f2c230;
+  font-size: 13px;
+}
 .ls-toast {
   margin-top: 12px;
   padding: 8px 10px;

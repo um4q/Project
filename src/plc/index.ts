@@ -30,6 +30,7 @@ export {
 } from './ladder/instructions';
 export * from './engine/project';
 export * from './engine/io';
+export { AOI_BLOCK_TYPES, aoiNotExecutableMessage, addOnInstructionNames, verifyAddOnInstructions } from './engine/aoi';
 export { compileProject, verifyProject, type CompiledProject, type CompiledProgram, type CompiledTask, type CompileResult } from './engine/compileProject';
 export { registerRoutineCompiler, type VerifyError, type CompiledRoutine, type LadderLiveState, type RoutineCompileEnv, type RoutineCompiler } from './engine/routines';
 export { Controller, type ControllerMode, type ScanStats, type DownloadResult } from './engine/controller';

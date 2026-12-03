@@ -1,9 +1,10 @@
 /**
  * The PLC workstation overlay (opened from a bay's laptop): a Logix-style
  * editor docked on the left of the screen while the 3D machine stays visible
- * on the right. Menu strip, toolbar (mode, download, verify, forces, faults),
- * controller organizer, routine / tag / module tabs, errors and watch panes
- * and a status bar. Live values refresh at 10 Hz.
+ * on the right. Menu strip (save files: Save / Save As / Open, New, project
+ * Export / Import), toolbar (mode, download, verify, forces, faults),
+ * controller organizer, routine / tag / module / Add-On Instruction tabs,
+ * errors and watch panes and a status bar. Live values refresh at 10 Hz.
  */
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ProjectDef, VerifyError } from '../../plc';
@@ -14,9 +15,13 @@ import { useTick } from '../useTick';
 import { LadderEditor } from './LadderEditor';
 import { TagEditor } from './TagEditor';
 import { ModuleView } from './ModuleView';
+import { AoiView } from './AoiView';
 import { Organizer } from './Organizer';
 import { WatchList } from './WatchList';
-import { addTag, getProgram, scopeTags, undefinedTagFix, validateProjectJson } from './projectEdit';
+import { OpenDialog, SaveAsDialog } from './SaveDialogs';
+import { addTag, getProgram, scopeTags, undefinedTagFix } from './projectEdit';
+import { downloadText, exportEditorProject, importIntoEditor, openSaveInBay, saveAsSuggestion } from './saveActions';
+import { baySaves, parseProjectFile } from '../../sim/saves';
 import { addWatch } from './watch';
 import { fmtScan } from './operandInfo';
 import { tabKey, tabTitle, type ToastKind, type WsApi, type WsTab } from './wsTypes';
@@ -68,9 +73,18 @@ function WorkstationView({ bay }: { bay: Bay }) {
   const [bottomOpen, setBottomOpen] = useState(true);
   const [toastMsg, setToastMsg] = useState<{ msg: string; kind: ToastKind; id: number } | null>(null);
   const [confirm, setConfirm] = useState<{ msg: string; yes: () => void; yesLabel: string } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: 'saveAs'; reason?: string; name: string; description: string } | { kind: 'open' } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const project = bay.project;
+  const saves = baySaves(bay);
+  const current = saves.current();
+  /** Name of an Untitled project (e.g. the save file it was imported from) */
+  const untitled = current ? null : saves.untitledHint();
+  /** What the editor project is called: its save file, else the Untitled project's name */
+  const editorName = current?.name ?? untitled?.name;
+  const modified = saves.isModified(project);
+  const modalOpen = !!confirm || !!dialog;
 
   const verify = useMemo(() => c.verify(structuredClone(project)), [c, project]);
 
@@ -88,6 +102,21 @@ function WorkstationView({ bay }: { bay: Bay }) {
   // ------------------------------------------------------------------ API for panes
   const toast = (msg: string, kind: ToastKind = 'info') => setToastMsg({ msg, kind, id: Math.random() });
   const ask = (msg: string, yes: () => void, yesLabel = 'OK') => setConfirm({ msg, yes, yesLabel });
+  /** After a dialog closes, keep the keyboard focus in the overlay (an open dialog's list first). */
+  const restoreFocus = () =>
+    setTimeout(() => {
+      const root = rootRef.current;
+      const target = root?.querySelector<HTMLElement>('.ws-save-list') ?? root?.querySelector<HTMLElement>('.ws-dialog') ?? root;
+      if (target && !target.contains(document.activeElement)) target.focus();
+    }, 0);
+  const closeConfirm = () => {
+    setConfirm(null);
+    restoreFocus();
+  };
+  const closeDialog = () => {
+    setDialog(null);
+    restoreFocus();
+  };
   const apply = (p: ProjectDef) => {
     bay.edit(p);
     bump();
@@ -113,6 +142,7 @@ function WorkstationView({ bay }: { bay: Bay }) {
     openRoutine,
     openTags: (scope) => openTab({ kind: 'tags', scope }),
     openModule: (slot) => openTab({ kind: 'module', slot }),
+    openAoi: (name) => openTab({ kind: 'aoi', name }),
     addWatch: (path) => {
       if (addWatch(bay.id, path)) toast(`${path} added to the Watch window`, 'ok');
       else toast(`${path} is already watched`, 'info');
@@ -173,43 +203,130 @@ function WorkstationView({ bay }: { bay: Bay }) {
     bump();
   };
 
+  /** Export the editor project, unsaved changes included, as a save file (the same format as Open… › Export). */
   const exportProject = () => {
-    const blob = new Blob([JSON.stringify(bay.project, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${bay.project.controller.name}.lsim.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast(`Exported ${a.download}`, 'ok');
-  };
-
-  const importFile = async (file: File) => {
+    const r = exportEditorProject(bay, saves);
+    if (!r.ok) {
+      toast(`Export failed: ${r.error}`, 'err');
+      return;
+    }
     try {
-      const obj = JSON.parse(await file.text());
-      const err = validateProjectJson(obj);
-      if (err) {
-        toast(`Import failed: ${err}`, 'err');
-        return;
-      }
-      apply(obj as ProjectDef);
-      setTabs([mainTab(bay), { kind: 'tags', scope: null }]);
-      setActiveKey(tabKey(mainTab(bay)));
-      setSelection({});
-      toast(`Imported ${file.name} - verify and download it to run`, 'ok');
+      downloadText(r.fileName, r.json);
+      toast(`Exported the editor project as ${r.fileName}`, 'ok');
     } catch (e) {
-      toast(`Import failed: ${(e as Error).message}`, 'err');
+      toast(`Export failed: ${(e as Error).message}`, 'err');
     }
   };
 
-  /** Save the editor project in this browser (restored, downloaded and run on the next page load). */
+  /**
+   * Import a project file (save file or bare project) into the editor. It is
+   * Untitled until saved, under the save file's own name (Save As suggests it).
+   */
+  const importFile = async (file: File) => {
+    let text: string;
+    try {
+      text = await file.text();
+    } catch (e) {
+      toast(`Import failed: ${(e as Error).message}`, 'err');
+      return;
+    }
+    const parsed = parseProjectFile(text);
+    if (!parsed.ok) {
+      toast(`Import failed: ${parsed.error}`, 'err');
+      return;
+    }
+    const doImport = () => {
+      const r = importIntoEditor(bay, saves, parsed, file.name);
+      resetTabs();
+      const what = r.name ? `'${r.name}'` : file.name;
+      const notes = [...r.warnings];
+      if (r.verifyErrors.length) {
+        notes.push(`It has ${r.verifyErrors.length} verify error(s) to fix before it can be downloaded.`);
+        setBottomTab('errors');
+        setBottomOpen(true);
+      } else notes.push('Download it to run it.');
+      toast(`Imported ${what} into the editor - Save (Ctrl+S) to keep it as a save file. ${notes.join(' ')}`, r.verifyErrors.length || r.warnings.length ? 'info' : 'ok');
+      bump();
+    };
+    if (modified) ask(`Replace the project in the editor with ${file.name}? Unsaved changes${editorName ? ` to '${editorName}'` : ''} are lost.`, doImport, 'Import');
+    else doImport();
+  };
+
+  const verifyNote = () =>
+    !verify.ok
+      ? ` - it has ${verify.errors.length} verify error(s): it cannot be downloaded until they are fixed (until then a page reload starts this bay with the default project)`
+      : bay.dirty
+        ? ' (with edits that are not downloaded yet)'
+        : '';
+
+  /**
+   * Save (Ctrl+S): overwrite the current user save file. A built-in save is
+   * read-only and an Untitled project has no file yet: both open Save As. The
+   * working copy (restored on page load) is saved either way.
+   */
   const saveProject = () => {
     bay.save();
-    if (!verify.ok) toast(`Project saved in this browser - it has ${verify.errors.length} verify error(s): until they are fixed, a page reload starts this bay with the sample program`, 'err');
-    else if (bay.dirty) toast('Project saved in this browser (with edits that are not downloaded yet)', 'ok');
-    else toast('Project saved in this browser', 'ok');
+    const cur = saves.current();
+    if (!cur || cur.builtIn) {
+      const hint = cur ? null : saves.untitledHint();
+      openSaveAs(
+        cur
+          ? `'${cur.name}' is a built-in save file and is read-only. Save your project as a new save file.`
+          : `${hint ? `'${hint.name}'` : 'This project'} is not in a save file yet. Give it a name to save it.`,
+      );
+      return;
+    }
+    const r = saves.overwrite(cur.id, bay.project);
+    if (!r.ok) toast(`Save failed: ${r.error}`, 'err');
+    else toast(`Saved '${cur.name}'${verifyNote()}`, verify.ok ? 'ok' : 'err');
+    bump();
+  };
+
+  const openSaveAs = (reason?: string) => {
+    const s = saveAsSuggestion(bay, saves);
+    setDialog({ kind: 'saveAs', reason, name: s.name, description: s.description });
+  };
+
+  const submitSaveAs = (name: string, description: string): string | null => {
+    const r = saves.saveAs(name, bay.project, description);
+    if (!r.ok) return r.error;
+    saves.setCurrent(r.save.id);
+    bay.save();
+    closeDialog();
+    toast(`Saved as '${r.save.name}'${verifyNote()}`, verify.ok ? 'ok' : 'err');
+    bump();
+    return null;
+  };
+
+  /** Open a save file: replace the editor project, download and Run (editor only when it does not verify). */
+  const openSave = (id: string) => {
+    const info = saves.info(id);
+    if (!info) return;
+    const doOpen = () => {
+      const r = openSaveInBay(bay, saves, id);
+      setDialog(null);
+      resetTabs();
+      if (!r.ok) toast(r.error, 'err');
+      else if (r.downloaded) {
+        toast(`Opened '${r.save.name}' - downloaded, controller in Run`, 'ok');
+        reportFaultSoon();
+      } else {
+        setBottomTab('errors');
+        setBottomOpen(true);
+        toast(`Opened '${r.save.name}' in the editor only: ${r.errors.length} verify error(s), not downloaded. The controller keeps running its program.`, 'err');
+      }
+      restoreFocus();
+      bump();
+    };
+    if (modified)
+      ask(
+        id === current?.id
+          ? `Discard your changes and reopen '${info.name}' as it was saved?`
+          : `Open '${info.name}'? The project in the editor has unsaved changes${editorName ? ` to '${editorName}'` : ''}; they are lost unless you save them first.`,
+        doOpen,
+        id === current?.id ? 'Discard and reopen' : 'Open without saving',
+      );
+    else doOpen();
   };
 
   const resetTabs = () => {
@@ -220,10 +337,19 @@ function WorkstationView({ bay }: { bay: Bay }) {
 
   // ------------------------------------------------------------------ keys
   /**
-   * Ctrl+D download, Ctrl+Shift+R / Alt+R run, Ctrl+Shift+P / Alt+P program, Ctrl+S save
-   * (the Alt keys for browsers that keep Ctrl+Shift+P / R for themselves). Returns true when handled.
+   * Ctrl+D download, Ctrl+Shift+R / Alt+R run, Ctrl+Shift+P / Alt+P program, Ctrl+S save,
+   * Ctrl+Shift+S save as, Ctrl+O open (the Alt keys for browsers that keep Ctrl+Shift+P / R
+   * for themselves). Nothing runs while a dialog is open. Returns true when handled.
    */
   const shortcut = (e: KeyboardEvent | React.KeyboardEvent): boolean => {
+    if (modalOpen) {
+      // no commands behind a dialog; keep the browser's Save page / bookmark keys away too
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && ['s', 'd', 'o'].includes(e.key.toLowerCase())) {
+        e.preventDefault();
+        return true;
+      }
+      return false;
+    }
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === 'KeyR' || e.code === 'KeyP')) {
       setMode(e.code === 'KeyR' ? 'RUN' : 'PROGRAM');
       e.preventDefault();
@@ -235,6 +361,8 @@ function WorkstationView({ bay }: { bay: Bay }) {
     else if (e.shiftKey && k === 'r') setMode('RUN');
     else if (e.shiftKey && k === 'p') setMode('PROGRAM');
     else if (!e.shiftKey && k === 's') saveProject();
+    else if (e.shiftKey && k === 's') openSaveAs();
+    else if (!e.shiftKey && k === 'o') setDialog({ kind: 'open' });
     else return false;
     e.preventDefault();
     return true;
@@ -255,7 +383,8 @@ function WorkstationView({ bay }: { bay: Bay }) {
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (!shortcut(e) && e.key === 'Escape') {
       e.preventDefault();
-      if (confirm) setConfirm(null);
+      if (confirm) closeConfirm();
+      else if (dialog) closeDialog();
       else close();
     }
     // keep keys typed in the workstation away from the first-person controls
@@ -312,6 +441,8 @@ function WorkstationView({ bay }: { bay: Bay }) {
     body = <TagEditor key={tabKey(active)} api={api} scope={active.scope && getProgram(project, active.scope) ? active.scope : null} />;
   } else if (active?.kind === 'module') {
     body = <ModuleView api={api} slot={active.slot} />;
+  } else if (active?.kind === 'aoi') {
+    body = <AoiView api={api} name={active.name} />;
   }
 
   const activeRung = active?.kind === 'routine' ? selection[tabKey(active)] : null;
@@ -323,47 +454,65 @@ function WorkstationView({ bay }: { bay: Bay }) {
         <span className="ws-logo">LX</span>
         <span className="ws-app">LogixSim Workstation</span>
         <span className="ws-sep">|</span>
+        <span
+          className={`ws-savefile${modified ? ' modified' : ''}`}
+          data-testid="ws-savefile"
+          title={
+            current
+              ? `Save file '${current.name}'${current.builtIn ? ' (built-in, read-only)' : ''}${modified ? ' - the editor project has unsaved changes' : ''}`
+              : `${untitled ? `'${untitled.name}'` : 'Untitled'} - this project is not in a save file yet (Save / Save As)`
+          }
+        >
+          <span className="ic">▤</span>
+          <span className="nm">{current?.name ?? untitled?.name ?? 'Untitled'}</span>
+          {current?.builtIn && <span className="ws-dim"> (built-in)</span>}
+          {modified && (
+            <span className="ws-modmark">
+              ●<span className="tx">{current ? ' modified' : ' not saved'}</span>
+            </span>
+          )}
+        </span>
+        <span className="ws-sep">|</span>
         <span className="ws-ctrl-name" title={project.controller.catalog}>
           {project.controller.name}
         </span>
         <span className="ws-dim ws-bay-title">{bay.title}</span>
         <span className="ws-flex" />
-        <button className="ws-mbtn" title="Save the project in this browser (Ctrl+S)" onClick={saveProject}>
+        <button className="ws-mbtn" title={current && !current.builtIn ? `Save to '${current.name}' (Ctrl+S)` : 'Save (Ctrl+S) - opens Save As: built-in projects are read-only'} onClick={saveProject}>
           Save
         </button>
-        <button className="ws-mbtn" title="Download the project as a .lsim.json file" onClick={exportProject}>
-          Export
+        <button className="ws-mbtn" title="Save the project as a new save file (Ctrl+Shift+S)" onClick={() => openSaveAs()}>
+          Save As…
         </button>
-        <button className="ws-mbtn" title="Open a .lsim.json project file" onClick={() => fileRef.current?.click()}>
-          Import
-        </button>
-        <button
-          className="ws-mbtn"
-          title="Replace the project with the working sample solution, download it and run"
-          onClick={() =>
-            ask('Load the sample solution? Your edits in this bay are replaced, then it is downloaded and run.', () => {
-              const r = bay.loadSample(true);
-              resetTabs();
-              bump();
-              toast(r.ok ? 'Sample solution loaded and running' : `Sample failed: ${r.errors[0]?.message}`, r.ok ? 'ok' : 'err');
-            }, 'Load sample')
-          }
-        >
-          Load Sample
+        <button className="ws-mbtn" title="Open a save file: built-in projects and your own save files (Ctrl+O)" onClick={() => setDialog({ kind: 'open' })}>
+          Open…
         </button>
         <button
           className="ws-mbtn"
           title="Start from an empty MainRoutine (I/O tags kept)"
           onClick={() =>
-            ask('Start a new empty program? Rungs and internal tags are removed (I/O tags are kept). Nothing changes in the controller until you download.', () => {
-              bay.loadStarter();
-              resetTabs();
-              bump();
-              toast('New empty program - write your rungs, then Download', 'ok');
-            }, 'New program')
+            ask(
+              `Start a new empty program? Rungs and internal tags are removed (I/O tags are kept).${modified ? ' Unsaved changes in the editor are lost.' : ''} The new project is Untitled until you use Save As, and nothing changes in the controller until you download.`,
+              () => {
+                bay.loadStarter();
+                saves.setCurrent(null);
+                bay.save();
+                resetTabs();
+                bump();
+                toast('New empty program - write your rungs, then Download', 'ok');
+              },
+              'New program',
+            )
           }
         >
           New
+        </button>
+        <span className="ws-sep">|</span>
+        <button className="ws-mbtn" title="Download the editor project, unsaved changes included, as a .lsim.json save file" onClick={exportProject}>
+          Export
+        </button>
+        <button className="ws-mbtn" title="Load a .lsim.json save file or project into the editor (Open… › Import file… adds it to your save files instead)" onClick={() => fileRef.current?.click()}>
+          Import
         </button>
         <button className="ws-mbtn close" title="Close the workstation (Esc)" onClick={close}>
           ✕ Close
@@ -568,12 +717,29 @@ function WorkstationView({ bay }: { bay: Bay }) {
         <span className="ws-dim">Esc closes</span>
       </div>
 
+      {dialog?.kind === 'saveAs' && (
+        <SaveAsDialog store={saves} initialName={dialog.name} initialDescription={dialog.description} reason={dialog.reason} onSave={submitSaveAs} onClose={closeDialog} />
+      )}
+      {dialog?.kind === 'open' && (
+        <OpenDialog
+          store={saves}
+          title={bay.title}
+          currentId={current?.id ?? null}
+          modified={modified}
+          onOpen={openSave}
+          onClose={closeDialog}
+          ask={ask}
+          toast={toast}
+          onChange={bump}
+        />
+      )}
+
       {confirm && (
-        <div className="ws-modal-back" onClick={() => setConfirm(null)}>
-          <div className="ws-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="ws-modal-back" onClick={closeConfirm}>
+          <div className="ws-modal" role="alertdialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
             <p>{confirm.msg}</p>
             <div className="ws-row end">
-              <button className="ws-btn" onClick={() => setConfirm(null)}>
+              <button className="ws-btn" onClick={closeConfirm}>
                 Cancel
               </button>
               <button
@@ -581,7 +747,7 @@ function WorkstationView({ bay }: { bay: Bay }) {
                 autoFocus
                 onClick={() => {
                   const fn = confirm.yes;
-                  setConfirm(null);
+                  closeConfirm();
                   fn();
                 }}
               >
