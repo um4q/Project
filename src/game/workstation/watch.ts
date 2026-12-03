@@ -3,16 +3,35 @@
  * remembered in localStorage. Plain module state: the UI re-renders on its
  * 10 Hz tick anyway.
  */
+import { BAY_LAYOUT } from '../../sim/world';
+import type { MachineKind } from '../../sim/types';
+
 const KEY = 'logixsim.watch.';
 const lists = new Map<string, string[]>();
+
+/** Starting watch list per machine (the sample program's most telling values). */
+export const DEFAULT_WATCH: Record<MachineKind, string[]> = {
+  threeMotor: ['T_Start_M2.ACC', 'T_Start_M3.ACC', 'Stopping', 'T_Stop_M2.ACC', 'T_Stop_M1.ACC'],
+  bytronic: ['Running', 'Chute_Count.ACC', 'Gauge_mm', 'Good_Parts', 'Bad_Parts', 'Sort_Fault'],
+  traffic: ['Running', 'T_NS_Green.ACC', 'T_EW_Green.ACC', 'Cycle_Count.ACC'],
+  batchTank: ['TT1', 'LT1', 'Fill1_Tmr.ACC', 'Blend_Tmr.ACC', 'Batch_Count.ACC'],
+  inkRun: ['LT1', 'SP_Level_1', 'SP_Level_3', 'SP_Level_4', 'Blend_Tmr.ACC', 'Batch_Count.ACC'],
+  flowSkid: ['Flow_Rate', 'Flow_Avg', 'Total_L', 'TT', 'PT', 'Pulse_Ctr.ACC'],
+};
+
+function defaults(bayId: string): string[] {
+  const kind = BAY_LAYOUT.find((b) => b.id === bayId)?.kind;
+  return kind ? [...DEFAULT_WATCH[kind]] : [];
+}
 
 function load(bayId: string): string[] {
   try {
     const raw = localStorage.getItem(KEY + bayId);
-    const v = raw ? JSON.parse(raw) : null;
-    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+    if (raw === null) return defaults(bayId);
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : defaults(bayId);
   } catch {
-    return [];
+    return defaults(bayId);
   }
 }
 

@@ -48,7 +48,13 @@ export class World {
     for (const bay of this.bays) {
       if (opts.restore && bay.restore()) {
         const res = bay.download(bay.project, true);
-        if (!res.ok) bay.loadSample(true);
+        if (!res.ok) {
+          // keep the saved work in the editor (not downloaded) and run the sample meanwhile
+          const saved = bay.project;
+          bay.loadSample(true);
+          bay.project = saved;
+          bay.dirty = true;
+        }
       } else bay.loadSample(true);
     }
   }

@@ -219,8 +219,16 @@ function WorkstationView({ bay }: { bay: Bay }) {
   };
 
   // ------------------------------------------------------------------ keys
-  /** Ctrl+D download, Ctrl+Shift+R run, Ctrl+Shift+P program, Ctrl+S save. Returns true when handled. */
+  /**
+   * Ctrl+D download, Ctrl+Shift+R / Alt+R run, Ctrl+Shift+P / Alt+P program, Ctrl+S save
+   * (the Alt keys for browsers that keep Ctrl+Shift+P / R for themselves). Returns true when handled.
+   */
   const shortcut = (e: KeyboardEvent | React.KeyboardEvent): boolean => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === 'KeyR' || e.code === 'KeyP')) {
+      setMode(e.code === 'KeyR' ? 'RUN' : 'PROGRAM');
+      e.preventDefault();
+      return true;
+    }
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return false;
     const k = e.key.toLowerCase();
     if (!e.shiftKey && k === 'd') doDownload();
@@ -380,10 +388,10 @@ function WorkstationView({ bay }: { bay: Bay }) {
           {mode === 'RUN' ? 'RUN' : mode === 'FAULTED' ? 'FAULT' : 'PROG'}
         </div>
         <div className="ws-seg">
-          <button className={mode === 'PROGRAM' ? 'on' : ''} disabled={mode === 'FAULTED'} title="Program mode (Ctrl+Shift+P)" onClick={() => setMode('PROGRAM')}>
+          <button className={mode === 'PROGRAM' ? 'on' : ''} disabled={mode === 'FAULTED'} title="Program mode (Ctrl+Shift+P or Alt+P)" onClick={() => setMode('PROGRAM')}>
             Program
           </button>
-          <button className={mode === 'RUN' ? 'on run' : ''} disabled={mode === 'FAULTED' || !c.project} title="Run mode (Ctrl+Shift+R)" onClick={() => setMode('RUN')}>
+          <button className={mode === 'RUN' ? 'on run' : ''} disabled={mode === 'FAULTED' || !c.project} title="Run mode (Ctrl+Shift+R or Alt+R)" onClick={() => setMode('RUN')}>
             Run
           </button>
         </div>

@@ -24,7 +24,7 @@ const HELP: [string, string][] = [
 
 const WS_HELP: [string, string][] = [
   ['Ctrl+D', 'Verify and download to the controller'],
-  ['Ctrl+Shift+R / Ctrl+Shift+P', 'Run / Program mode'],
+  ['Ctrl+Shift+R / Ctrl+Shift+P', 'Run / Program mode (also Alt+R / Alt+P)'],
   ['Ctrl+S', 'Save the bay project in this browser'],
   ['Enter / Esc', 'Accept / cancel the rung being edited (double-click a rung to edit)'],
   ['Insert / Delete', 'Add a rung / delete the selected rung'],

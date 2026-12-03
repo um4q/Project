@@ -5,7 +5,8 @@ import { sampleProject } from '../../../sim/rack';
 import { layoutRung } from '../ladderLayout';
 import { readLive, writeLive, existsLive } from '../live';
 import { describeOperand } from '../operandInfo';
-import { addWatch, getWatch, removeWatch, setWatch } from '../watch';
+import { addWatch, getWatch, removeWatch, setWatch, DEFAULT_WATCH } from '../watch';
+import { BAY_LAYOUT } from '../../../sim/world';
 
 describe('watch lists', () => {
   it('adds without duplicates (case-insensitive) and removes', () => {
@@ -19,6 +20,19 @@ describe('watch lists', () => {
     expect(getWatch('t1')).toEqual(['Sort_Tmr.ACC']);
     // lists are per bay
     expect(getWatch('t2')).toEqual([]);
+  });
+});
+
+describe('default watch lists', () => {
+  it('every bay starts with a watch list whose paths all read from the running sample', () => {
+    for (const b of BAY_LAYOUT) {
+      const list = getWatch(b.id);
+      expect(list, b.id).toEqual(DEFAULT_WATCH[b.kind]);
+      expect(list.length).toBeGreaterThan(0);
+      const c = new Controller();
+      expect(c.download(sampleProject(MACHINES[b.kind])).ok).toBe(true);
+      for (const path of list) expect(readLive(c, path), `${b.id} ${path}`).not.toBeUndefined();
+    }
   });
 });
 
