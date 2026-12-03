@@ -1,0 +1,420 @@
+/* LogixSim HUD and pause menu. Dark translucent panels, readable at 1366x768. */
+.ls-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  font: 13px/1.35 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: #e8edf3;
+  z-index: 5;
+}
+.ls-hud kbd,
+.ls-pause kbd {
+  display: inline-block;
+  min-width: 1.4em;
+  padding: 1px 6px;
+  margin-right: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  font: 600 11px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  text-align: center;
+  color: #fff;
+}
+
+/* crosshair */
+.ls-crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.55);
+  transition: all 0.12s ease-out;
+}
+.ls-crosshair-on {
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  background: transparent;
+  border: 2px solid #f2c230;
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.45), inset 0 0 0 1.5px rgba(0, 0, 0, 0.35);
+}
+
+/* interact prompt under the crosshair */
+.ls-hud-prompt {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 30px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 60vw;
+  padding: 5px 12px 5px 7px;
+  border-radius: 6px;
+  background: rgba(12, 16, 22, 0.78);
+  border: 1px solid rgba(242, 194, 48, 0.55);
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ls-hud-prompt kbd {
+  background: #f2c230;
+  color: #111;
+  border-color: #b18a14;
+}
+
+/* top-left bay card */
+.ls-hud-card {
+  position: absolute;
+  background: rgba(12, 16, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(4px);
+}
+.ls-hud-bay {
+  left: 14px;
+  top: 14px;
+  min-width: 250px;
+  max-width: min(420px, 40vw);
+  padding: 9px 12px 10px;
+}
+.ls-hud-bay-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ls-hud-bay-row + .ls-hud-bay-row {
+  margin-top: 6px;
+}
+.ls-hud-bayno {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: #f2c230;
+  color: #16212c;
+  font-weight: 800;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+.ls-hud-bay-title {
+  font-weight: 700;
+  font-size: 15px;
+}
+.ls-hud-sub {
+  margin-top: 3px;
+  color: #9fb0c2;
+  font-size: 12px;
+}
+.ls-badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 4px;
+  font: 800 12px/1.45 system-ui, sans-serif;
+  letter-spacing: 0.06em;
+  color: #fff;
+}
+.ls-badge-prog {
+  background: #2f6fd8;
+}
+.ls-badge-run {
+  background: #1f9d4c;
+}
+.ls-badge-fault {
+  background: #d22f27;
+  animation: ls-blink 0.8s steps(2, start) infinite;
+}
+.ls-badge-forced {
+  background: #f0a020;
+  color: #1b1200;
+}
+.ls-badge-forced-off {
+  background: transparent;
+  border: 1px solid #f0a020;
+  color: #f0c060;
+}
+.ls-badge-dirty {
+  background: transparent;
+  border: 1px solid #8ca0b5;
+  color: #b9c8d8;
+  font-weight: 600;
+}
+.ls-hud-alarm {
+  margin-top: 6px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(210, 47, 39, 0.25);
+  border-left: 3px solid #ff4a3d;
+  color: #ffd0cc;
+  font-weight: 600;
+}
+.ls-hud-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 7px;
+  color: #9fb0c2;
+  font-size: 12px;
+}
+.ls-hud-stats b {
+  color: #e8edf3;
+}
+@keyframes ls-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+/* key hints at the bottom */
+.ls-hud-hints {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 14px;
+  padding: 6px 14px;
+  border-radius: 20px;
+  background: rgba(12, 16, 22, 0.6);
+  color: #c9d4df;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* click-to-enter splash */
+.ls-splash {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(ellipse at center, rgba(8, 12, 18, 0.35), rgba(8, 12, 18, 0.7));
+}
+.ls-splash-card {
+  padding: 26px 40px 22px;
+  border-radius: 12px;
+  background: rgba(14, 20, 28, 0.86);
+  border: 1px solid rgba(242, 194, 48, 0.35);
+  text-align: center;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+}
+.ls-splash-brand {
+  font-weight: 800;
+  font-size: 34px;
+  letter-spacing: 0.02em;
+  color: #f2c230;
+}
+.ls-splash-title {
+  margin-top: -2px;
+  font-size: 15px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: #9fb0c2;
+}
+.ls-splash-cta {
+  margin: 18px 0 12px;
+  padding: 9px 18px;
+  border-radius: 6px;
+  background: #f2c230;
+  color: #16212c;
+  font-weight: 800;
+  font-size: 16px;
+  animation: ls-pulse 1.6s ease-in-out infinite;
+}
+.ls-splash-keys {
+  color: #b7c4d1;
+  font-size: 12px;
+}
+@keyframes ls-pulse {
+  50% {
+    filter: brightness(1.18);
+  }
+}
+
+/* pause menu */
+.ls-pause {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(6, 9, 13, 0.55);
+  backdrop-filter: blur(3px);
+  font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: #e8edf3;
+}
+.ls-pause-panel {
+  position: relative;
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  padding: 18px 20px 20px;
+  border-radius: 12px;
+  background: rgba(16, 22, 30, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 16px 50px rgba(0, 0, 0, 0.55);
+}
+.ls-pause-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.ls-pause-brand {
+  color: #f2c230;
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.ls-pause-title {
+  font-size: 24px;
+  font-weight: 700;
+}
+.ls-pause-sim {
+  color: #8ea1b5;
+  font-size: 12px;
+}
+.ls-pause-body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.ls-pause-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.ls-row {
+  display: flex;
+  gap: 8px;
+}
+.ls-row > * {
+  flex: 1;
+}
+.ls-btn {
+  padding: 9px 14px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.07);
+  color: #e8edf3;
+  font: 600 14px system-ui, sans-serif;
+  cursor: pointer;
+  text-align: center;
+}
+.ls-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+.ls-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.ls-btn-primary {
+  background: #f2c230;
+  border-color: #f2c230;
+  color: #16212c;
+}
+.ls-btn-primary:hover:not(:disabled) {
+  background: #ffd24a;
+}
+.ls-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ls-field > span {
+  color: #b7c4d1;
+  font-size: 13px;
+}
+.ls-field b {
+  color: #fff;
+}
+.ls-field small {
+  color: #8ea1b5;
+}
+.ls-field select,
+.ls-field input[type='range'] {
+  width: 100%;
+  accent-color: #f2c230;
+}
+.ls-field select {
+  padding: 7px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #1c2531;
+  color: #e8edf3;
+  font: 13px system-ui, sans-serif;
+}
+.ls-seg {
+  display: flex;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.ls-seg button {
+  flex: 1;
+  padding: 7px 0;
+  border: 0;
+  background: transparent;
+  color: #c9d4df;
+  font: 600 13px system-ui, sans-serif;
+  text-transform: capitalize;
+  cursor: pointer;
+}
+.ls-seg button + button {
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+}
+.ls-seg .ls-seg-on {
+  background: #f2c230;
+  color: #16212c;
+}
+.ls-help {
+  width: 100%;
+  border-collapse: collapse;
+}
+.ls-help td {
+  padding: 5px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  vertical-align: top;
+}
+.ls-help td:first-child {
+  width: 40%;
+  white-space: nowrap;
+}
+.ls-help-note {
+  margin: 4px 0;
+  color: #9fb0c2;
+  font-size: 12px;
+}
+.ls-toast {
+  margin-top: 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(31, 157, 76, 0.22);
+  border-left: 3px solid #33d16a;
+  font-size: 13px;
+}
+.ls-toast-bad {
+  background: rgba(210, 47, 39, 0.22);
+  border-left-color: #ff4a3d;
+}
+
+@media (max-height: 700px) {
+  .ls-hud-hints {
+    display: none;
+  }
+}
