@@ -139,7 +139,8 @@ export function aliasesByAddress(project: ProjectDef | null | undefined): Map<st
   return out;
 }
 
-const sameCatalog = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** Case-insensitive catalog match; tolerant of non-string values from hand-edited or old files. */
+const sameCatalog = (a: unknown, b: unknown) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
 
 /**
  * Where a project does not fit the bay's installed hardware, as download

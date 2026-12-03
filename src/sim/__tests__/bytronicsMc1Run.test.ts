@@ -2,6 +2,11 @@
  * Bay 2 runs the trainee's original project BytronicsMc_1 (its default preset),
  * unmodified, on the retuned trainer: long runs over several seeds must sort,
  * assemble and reject correctly without a jam.
+ *
+ * The original logic has limits that show on Stop, E-stop, Reset machine and a
+ * download while parts are on the machine. The plant reproduces them as the real
+ * trainer would; the last describe block pins them (and the way out: Reset machine,
+ * then download the project again). See the header of src/sim/machines/bytronic.ts.
  */
 import { describe, expect, it } from 'vitest';
 import { Bay, PHYSICS_STEP_MS } from '../bay';
@@ -27,6 +32,27 @@ function ticks(bay: Bay, seconds: number, each?: () => void): void {
     bay.tick();
     each?.();
   }
+}
+
+/** Tick until `cond` holds (fails after `max` seconds). */
+function until(bay: Bay, cond: () => boolean, max = 120): void {
+  for (let i = 0; !cond(); i++) {
+    if (i > max / DT) throw new Error(`condition not met within ${max} s`);
+    bay.tick();
+  }
+}
+
+/** Press and release a panel push button (0.1 s). */
+function press(bay: Bay, id: 'start' | 'stop'): void {
+  bay.machine.setControl(id, 1);
+  ticks(bay, 0.1);
+  bay.machine.setControl(id, 0);
+}
+
+/** The E-stop mushroom: a press latches it, the next press (twist) releases it. */
+function operateEstop(bay: Bay): void {
+  bay.machine.setControl('estop', 1);
+  bay.machine.setControl('estop', 0);
 }
 
 /** Operate the panel's START button (N/O) like the player does. STOP is N/C: ON while not pressed. */
@@ -163,5 +189,163 @@ describe('BytronicsMc_1 on bay 2', () => {
     expect(st.badInAssembledBin + st.goodInRejectBin, ctx).toBe(0);
     expect(r.maxDesync, ctx).toBeLessThanOrEqual(1);
     expect(r.bay.controller.readNumber('Ring_Queue.ACC')).toBe(0);
+  });
+});
+
+describe('BytronicsMc_1 on bay 2: Stop, E-stop, Reset machine and download (the original logic as it is)', () => {
+  /** Bay 2 with only these parts in the magazine, line started. */
+  function started(seed: number, magazine: BytPartKind[]): { bay: Bay; m: BytronicMachine } {
+    const bay = bay2(seed);
+    const m = bay.machine as BytronicMachine;
+    m.emptyMagazine();
+    m.loadMagazine(magazine);
+    press(bay, 'start');
+    return { bay, m };
+  }
+
+  it('the 3 s Clear window keeps timing while the chain stands: a Stop or E-stop longer than its slack with a peg past CHAIN_PEG_DETECT, before the end of SORT_AREA_DETECT, lets the sort fire on the peg (jam); shorter stops are harmless', () => {
+    // seconds after CHAIN_PEG_DETECT came on: 0.2 still on the inductive sensor (it restarts the window),
+    // 0.6 just past it, 1.0 between the sensors, 1.65 under the sort sensor
+    for (const how of ['stop', 'estop'] as const) {
+      for (const lead of [0.2, 0.6, 1.0, 1.65]) {
+        for (const stopped of [1.0, 3]) {
+          const { bay, m } = started(3, ['peg', 'peg', 'peg', 'peg']);
+          until(bay, () => bay.io.getInput(BYT_IN.chainPeg));
+          ticks(bay, lead);
+          const peg = m.state.chain[0];
+          if (how === 'stop') {
+            press(bay, 'stop');
+            ticks(bay, stopped - 0.1);
+            press(bay, 'start');
+          } else {
+            operateEstop(bay);
+            ticks(bay, stopped);
+            operateEstop(bay); // no Start: Running stayed latched (E_Stop is not in the logic)
+          }
+          ticks(bay, 6);
+          const ctx = `${how} ${lead} s after the peg sensor (x ${peg.x.toFixed(3)}) for ${stopped} s: ${JSON.stringify(m.stats)}`;
+          // the peg needs about 1.7 s of the window: a stop of 1.3 s or more leaves too little
+          const jams = stopped >= 1.3 && lead > 0.53 ? 1 : 0;
+          expect(m.stats.jams, ctx).toBe(jams);
+          if (jams) {
+            expect(m.alarms, ctx).toEqual(['Peg pushed into the ring chute: sort pusher jammed']);
+            expect(m.state.jam?.id, ctx).toBe(peg.id);
+          } else expect(m.stats.pegsToBelt, ctx).toBeGreaterThanOrEqual(1);
+          expect(bay.controller.readBool('Running'), ctx).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('a Stop with the peg under SORT_AREA_DETECT jams within the stop: the sort rung does not check Running', () => {
+    const { bay, m } = started(3, ['peg', 'peg', 'peg', 'peg']);
+    until(bay, () => bay.io.getInput(BYT_IN.sortArea));
+    press(bay, 'stop');
+    ticks(bay, 4);
+    expect(bay.controller.readBool('Running')).toBe(false);
+    expect(m.state.chainSpeed).toBe(0);
+    expect(m.stats.jams).toBe(1);
+    expect(m.state.jammed).toBe(true);
+  });
+
+  it('Reset machine with a part between ASSEMBLY_DETECT and REJECT_AREA_DETECT leaves its entry in the FIFO (only a download clears CNTRL): every later part is judged on the one before it, until the project is downloaded again', () => {
+    const kit: BytPartKind[] = [];
+    for (let i = 0; i < 12; i++) kit.push('ring', 'peg', 'peg');
+    const { bay, m } = started(3, kit);
+    const c = bay.controller;
+    until(bay, () => c.readNumber('CNTRL.POS') === 1 && m.state.belt.some((p) => p.x <= BYT.asmX && p.x > BYT.rejectSensorX));
+    bay.resetMachine();
+    expect(m.partsInMachine).toBe(0);
+    expect(c.readNumber('CNTRL.POS')).toBe(1); // the tracked part is gone, its entry is not
+    m.emptyMagazine();
+    m.loadMagazine(kit);
+    ticks(bay, 180);
+    let ctx = JSON.stringify(m.stats);
+    expect(m.partsInMachine, ctx).toBe(0);
+    expect(m.stats.jams, ctx).toBe(0);
+    expect(m.stats.badInAssembledBin, ctx).toBeGreaterThan(5);
+    expect(m.stats.goodInRejectBin, ctx).toBeGreaterThan(5);
+    expect(c.readNumber('CNTRL.POS'), ctx).toBe(1); // the machine is empty, the stale entry is still there
+
+    // the way out: with the machine empty, download the project again (Load default here)
+    bay.resetMachine();
+    expect(bay.loadDefault(true).ok).toBe(true);
+    expect(c.readNumber('CNTRL.POS')).toBe(0);
+    m.emptyMagazine();
+    m.loadMagazine(kit);
+    press(bay, 'start');
+    ticks(bay, 180);
+    ctx = JSON.stringify(m.stats);
+    expect(m.partsInMachine, ctx).toBe(0);
+    expect(m.stats.jams, ctx).toBe(0);
+    expect(m.stats.assembledBin, ctx).toBeGreaterThan(10);
+    expect(m.stats.rejectBin, ctx).toBeGreaterThan(5);
+    expect(m.stats.badInAssembledBin + m.stats.goodInRejectBin, ctx).toBe(0);
+    expect(c.readNumber('CNTRL.POS'), ctx).toBe(0);
+  });
+
+  it('a download with rings in the chute: the first scan resets Ring_Queue (S:FS) whatever the chute holds, so the count stays low and a later run of rings overfills the chute; Reset machine first keeps them in step', () => {
+    const rings: BytPartKind[] = Array.from({ length: 8 }, () => 'ring');
+    const { bay, m } = started(3, rings);
+    const c = bay.controller;
+    until(bay, () => m.state.chute.length === 3);
+    expect(c.readNumber('Ring_Queue.ACC')).toBe(3);
+    expect(bay.loadDefault(true).ok).toBe(true);
+    ticks(bay, 0.05);
+    expect(c.readNumber('Ring_Queue.ACC')).toBe(0);
+    expect(m.state.chute).toHaveLength(3);
+    press(bay, 'start');
+    let queueAtJam = -1;
+    ticks(bay, 40, () => {
+      if (m.state.jammed && queueAtJam < 0) queueAtJam = c.readNumber('Ring_Queue.ACC');
+    });
+    let ctx = JSON.stringify(m.stats);
+    expect(m.stats.jams, ctx).toBe(1);
+    expect(m.alarms, ctx).toEqual([`Assembly chute full (${BYT.chuteCapacity} rings): ring jammed the sort pusher`]);
+    // the 7th ring was pushed while the count said the chute had room
+    expect(m.stats.ringsSorted, ctx).toBe(BYT.chuteCapacity);
+    expect(m.state.chute, ctx).toHaveLength(BYT.chuteCapacity);
+    expect(m.state.jam?.kind, ctx).toBe('ring');
+    expect(queueAtJam, ctx).toBe(4);
+
+    // Reset machine, then download: the empty chute matches the power-up count
+    bay.resetMachine();
+    expect(bay.loadDefault(true).ok).toBe(true);
+    m.emptyMagazine();
+    m.loadMagazine(rings);
+    press(bay, 'start');
+    ticks(bay, 40);
+    ctx = JSON.stringify(m.stats);
+    expect(m.stats.jams, ctx).toBe(0);
+    expect(m.state.chute, ctx).toHaveLength(BYT.chuteCapacity);
+    expect(c.readNumber('Ring_Queue.ACC'), ctx).toBe(BYT.chuteCapacity);
+  });
+
+  it('E_Stop (input 12) is not in the logic: the hardwired E-stop stops the plant, a reject pulse during it cannot move the unpowered pusher (the bare peg goes on to the ASSEMBLED bin), and the line runs again on release without Start', () => {
+    const { bay, m } = started(3, ['peg', 'peg', 'peg']);
+    const c = bay.controller;
+    until(bay, () => bay.io.getInput(BYT_IN.rejectArea));
+    operateEstop(bay);
+    let pulsed = false;
+    let pushed = 0;
+    ticks(bay, 2, () => {
+      pulsed ||= bay.io.getOutput(BYT_OUT.reject);
+      pushed = Math.max(pushed, m.state.rejectExt);
+    });
+    expect(m.alarms.join()).toMatch(/Emergency stop/);
+    expect(m.state.chainSpeed + m.state.beltSpeed).toBe(0);
+    expect(c.readBool('Running')).toBe(true);
+    expect(pulsed).toBe(true); // REJECT_SOLENOID came on for 100 ms...
+    expect(pushed).toBe(0); // ...with no power on the pusher
+    expect(c.readNumber('OUT_VALUE')).toBe(1); // rung 14 counts the part as handled
+    operateEstop(bay); // release, no Start
+    const travel = m.state.beltTravel;
+    ticks(bay, 15);
+    const ctx = JSON.stringify(m.stats);
+    expect(c.readBool('Running')).toBe(true);
+    expect(m.state.beltTravel).toBeGreaterThan(travel);
+    expect(m.stats.badInAssembledBin, ctx).toBe(1);
+    expect(m.stats.assembledBin, ctx).toBe(1);
+    expect(m.stats.rejected, ctx).toBe(2); // the other two pegs are rejected as normal
   });
 });

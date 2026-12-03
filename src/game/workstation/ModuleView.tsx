@@ -1,6 +1,10 @@
 /**
  * Module Properties (read-only configuration): catalog, slot, description and
- * the module's field points with their alias tags and live values. Digital
+ * the module's field points with their alias tags and live values. A point
+ * the machine is wired to but the project has no alias for shows "(no tag)"
+ * with the device in the Description column; only a point nothing is wired to
+ * is "spare". Live values show only while the controller runs a module of the
+ * same catalog in the slot. Digital
  * points show their LED state and I/O forces; analog channels show the signal,
  * the channel configuration and the engineering value. Combination modules
  * (LX-E16DIO, LX-E4AI2AO) show their inputs and outputs in one view.
@@ -17,9 +21,12 @@ import {
   type CatalogEntry,
   type ModuleDef,
   type ModulePoint,
+  type ProjectDef,
 } from '../../plc';
-import { readLive } from './live';
-import { aliasNameFor, formatValue } from './operandInfo';
+import { aliasesByAddress } from '../../sim/rack';
+import { liveSlot, readLive } from './live';
+import { formatValue } from './operandInfo';
+import { pointLabel, wiredPoints, type PointLabel, type WiredPoint } from './pointLabels';
 import type { WsApi } from './wsTypes';
 
 interface Section {
@@ -51,6 +58,29 @@ function projectChannel(m: ModuleDef, entry: CatalogEntry, dir: 'in' | 'out', ch
   return entry.kind === 'AO' ? m.channels?.[ch] : m.outputChannels?.[ch];
 }
 
+/** Description of a tag (controller scope first, then program scope). */
+function tagDescription(p: ProjectDef, name: string): string | undefined {
+  const k = name.toLowerCase();
+  const all = [...(p.tags ?? []), ...(p.programs ?? []).flatMap((pr) => pr.tags ?? [])];
+  return all.find((t) => t.name.toLowerCase() === k)?.description;
+}
+
+/** Alias tag cell: the tag, "(no tag)" for a wired point the project does not alias, or "spare". */
+function LabelCell({ label, path }: { label: PointLabel; path: string }) {
+  if (label.kind === 'tag') return <>{label.tag}</>;
+  if (label.kind === 'noTag')
+    return (
+      <span className="ws-notag" title={`${label.text}: ${label.device} is wired to ${path}, but the project has no alias tag for it`}>
+        (no tag)
+      </span>
+    );
+  return (
+    <span className="ws-dim" title={`Nothing is wired to ${path}`}>
+      spare
+    </span>
+  );
+}
+
 const fmtCfg = (cfg: AnalogChannelConfig | undefined) => (cfg ? `${cfg.range}, ${cfg.lowEng}..${cfg.highEng}${cfg.units ? ` ${cfg.units}` : ''}` : 'default (0-10V, 0..10)');
 
 export function ModuleView({ api, slot }: { api: WsApi; slot: number }) {
@@ -61,16 +91,31 @@ export function ModuleView({ api, slot }: { api: WsApi; slot: number }) {
   const entry = catalogEntry(m.catalog);
   const c = bay.controller;
   const io = c.io;
-  const f = io.slot(slot);
   /** The controller runs a module of this catalog in this slot (live values and forces apply) */
-  const bound = !!f && !!entry && f.catalog.toLowerCase() === entry.catalog.toLowerCase();
+  const f = liveSlot(c, m);
+  const bound = !!f && !!entry;
   const program = p.programs[0]?.name ?? null;
   const forces = io.listForces();
   const forceOf = (path: string) => forces.find((x) => x.path.toLowerCase() === path.toLowerCase());
+  // the editor project's alias tags; the bay's wiring applies when this slot holds the installed module
+  const aliases = aliasesByAddress(p);
+  const installed = bay.rack.modules.find((x) => x.slot === slot);
+  /** This bay's rack has this module in this slot (else the project was made for other hardware) */
+  const inRack = !!installed && installed.catalog.trim().toLowerCase() === m.catalog.trim().toLowerCase();
+  const wired: ReadonlyMap<string, WiredPoint> = inRack ? wiredPoints(bay.def, bay.rack) : new Map();
   const desc = (path: string) => {
-    const name = aliasNameFor(p, path);
-    const t = name ? p.tags?.find((x) => x.name === name) : undefined;
-    return { name, description: t?.description };
+    const label = pointLabel(path, aliases, wired);
+    const description = label.kind === 'spare' ? undefined : ((label.kind === 'tag' ? tagDescription(p, label.tag) : undefined) ?? label.device);
+    return { label, description };
+  };
+
+  /** Why the module shows no live values: not in this bay's rack, a project the bay refuses, or not downloaded. */
+  const noLiveHint = () => {
+    if (!inRack)
+      return `This bay's rack has ${installed ? `a ${installed.catalog}` : 'no module'} in slot ${slot}, not this ${m.catalog}: the project was made for other hardware and cannot be downloaded to this bay, so this module has no live values.`;
+    if (bay.hardwareErrors(p).length)
+      return 'The project was made for other hardware and cannot be downloaded to this bay (see the Errors pane), so this module shows no live values.';
+    return c.project ? 'The downloaded project has no such module in this slot: download to see live values.' : 'Nothing downloaded: download the project to see live values.';
   };
 
   const force = (path: string, value: number | null) => {
@@ -96,7 +141,9 @@ export function ModuleView({ api, slot }: { api: WsApi; slot: number }) {
             <span className={`ws-led ${on ? 'on' : ''} ${s.dir}`} title={on ? 'On (field)' : 'Off (field)'} />
           </td>
           <td className="mono">{pt.path}</td>
-          <td className="name">{d.name ?? <span className="ws-dim">spare</span>}</td>
+          <td className="name">
+            <LabelCell label={d.label} path={pt.path} />
+          </td>
           <td className="ws-dim" title={d.description}>
             {d.description}
           </td>
@@ -144,7 +191,12 @@ export function ModuleView({ api, slot }: { api: WsApi; slot: number }) {
           <td className="center">{ch}</td>
           <td className="mono">{sig === undefined ? <span className="ws-dim">-</span> : `${sig.toFixed(2)} ${unit}`}</td>
           <td className="mono">{pt.path}</td>
-          <td className="name">{d.name ?? <span className="ws-dim">spare</span>}</td>
+          <td className="name">
+            <LabelCell label={d.label} path={pt.path} />
+          </td>
+          <td className="ws-dim" title={d.description}>
+            {d.description}
+          </td>
           <td className="ws-dim" title={fmtCfg(cfg)}>
             {fmtCfg(cfg)}
           </td>
@@ -190,8 +242,8 @@ export function ModuleView({ api, slot }: { api: WsApi; slot: number }) {
             {entry?.outputType && <code>Local:{slot}:O</code>} <span className="ws-dim">(alias tags in Controller Tags point at these points)</span>
           </div>
           {!bound && (
-            <div className="ws-dim">
-              {c.project ? 'The downloaded project has no such module in this slot: download to see live values.' : 'Nothing downloaded: download the project to see live values.'}
+            <div className="ws-dim" data-testid="module-no-live">
+              {noLiveHint()}
             </div>
           )}
         </div>
@@ -216,7 +268,8 @@ export function ModuleView({ api, slot }: { api: WsApi; slot: number }) {
                     <th style={{ width: 80 }}>Signal</th>
                     <th style={{ width: 150 }}>Address</th>
                     <th style={{ width: 160 }}>Alias tag</th>
-                    <th>Range / scaling</th>
+                    <th>Description</th>
+                    <th style={{ width: 170 }}>Range / scaling</th>
                     <th style={{ width: 150 }}>Value</th>
                   </tr>
                 )}

@@ -3,7 +3,7 @@
  * are remembered per downloaded project so they are not recompiled 10 times a
  * second.
  */
-import type { Controller, ProjectDef } from '../../plc';
+import type { Controller, FieldSlot, ModuleDef, ProjectDef } from '../../plc';
 
 const failed = new WeakMap<ProjectDef, Set<string>>();
 
@@ -46,4 +46,15 @@ export function existsLive(c: Controller, path: string, program: string | null =
   } catch {
     return false;
   }
+}
+
+/**
+ * The controller's field slot behind a module of the editor project: only when
+ * the controller runs a module of the same catalog in that slot. Otherwise the
+ * slot's live bits belong to another module (e.g. a project made for other
+ * hardware in the editor) and must not be shown as this module's.
+ */
+export function liveSlot(c: Controller, m: Pick<ModuleDef, 'slot' | 'catalog'>): FieldSlot | undefined {
+  const f = c.io.slot(m.slot);
+  return f && f.catalog.trim().toLowerCase() === m.catalog.trim().toLowerCase() ? f : undefined;
 }

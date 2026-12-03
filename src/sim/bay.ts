@@ -6,6 +6,7 @@ import { Controller, scaleToEngineering, scaleToSignal, type DownloadResult, typ
 import type { FieldIO, Machine, MachineDef, RackLayout } from './types';
 import { rackLayout, rackMismatches, sampleProject, starterProject } from './rack';
 import { defaultPreset, findPreset } from './presets';
+import { validateProjectShape } from './saves';
 
 /** Fixed physics step in ms. */
 export const PHYSICS_STEP_MS = 5;
@@ -135,7 +136,10 @@ export class Bay {
     try {
       const raw = localStorage.getItem(STORAGE_PREFIX + this.id);
       if (!raw) return false;
-      this.project = JSON.parse(raw) as ProjectDef;
+      const parsed: unknown = JSON.parse(raw);
+      // a working copy with a broken shape (old version, hand-edited storage) is ignored, not loaded
+      if (validateProjectShape(parsed) !== null) return false;
+      this.project = parsed as ProjectDef;
       return true;
     } catch {
       return false;

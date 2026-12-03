@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Controller, type ProjectDef, type RLLRoutineDef } from '../../plc';
 import { MACHINES } from '../machines';
 import { sampleProject, starterProject } from '../rack';
-import { defaultPreset, SAMPLE_PRESET_ID } from '../presets';
+import { defaultPreset, machinePresets, SAMPLE_PRESET_ID } from '../presets';
 import { bytronicsMc1Project, BYTRONICS_MC1_RUNGS } from '../projects/bytronicsMc1';
 import type { MachineDef } from '../types';
 import {
@@ -144,6 +144,19 @@ describe('SaveStore: user saves', () => {
     const g = store.get(r.save.id)!;
     rungsOf(g.project).length = 0;
     expect(rungsOf(store.get(r.save.id)!.project)).toHaveLength(15);
+  });
+
+  it('storedProject() reads a save without copying it (built-ins and user saves; follows overwrites)', () => {
+    const { store } = setup();
+    const b = store.storedProject('bytronicsMc1')!;
+    expect(b).toEqual(bytronicsMc1Project());
+    expect(store.storedProject('bytronicsMc1')).toBe(b);
+    const r = store.saveAs('Mine', bytronicsMc1Project());
+    if (!r.ok) throw new Error(r.error);
+    expect(rungsOf(store.storedProject(r.save.id) as ProjectDef)).toHaveLength(15);
+    store.overwrite(r.save.id, edited(bytronicsMc1Project()));
+    expect(rungsOf(store.storedProject(r.save.id) as ProjectDef)).toHaveLength(16);
+    expect(store.storedProject('missing')).toBeUndefined();
   });
 
   it('rename and remove user saves; unknown ids give errors', () => {
@@ -316,7 +329,18 @@ describe('SaveStore: export / import', () => {
     if (!ex.ok) throw new Error(ex.error);
     const im = setup().store.importJson(ex.json);
     expect(im.ok).toBe(true);
-    if (im.ok) expect(im.warnings[0]).toMatch(/another machine \('traffic'\)/);
+    // the machine's title, not its internal id; it does not fit this bay's rack, so the caller's hardware note follows
+    if (im.ok) expect(im.warnings).toEqual(['The file was saved for another machine, the Traffic Light Intersection; this bay runs the Bytronic Industrial Control Trainer.']);
+    // a machine this version does not know keeps its id
+    const doc = JSON.parse(ex.json);
+    doc.machine = 'conveyor';
+    const im2 = setup().store.importJson(JSON.stringify(doc));
+    expect(im2.ok).toBe(true);
+    if (im2.ok) expect(im2.warnings[0]).toMatch(/^The file was saved for another machine, 'conveyor';/);
+    // two machines on the same standard rack: the project fits, only the I/O may differ
+    const t2 = setup({ def: MACHINES.threeMotor, bay: 'bay1' }).store.importJson(ex.json);
+    expect(t2.ok).toBe(true);
+    if (t2.ok) expect(t2.warnings).toEqual(['The file was saved for another machine, the Traffic Light Intersection; this bay runs the Three-Motor Panel. Its I/O may not match.']);
   });
 
   it('rejects files that are not projects with clear errors', () => {
@@ -353,6 +377,75 @@ describe('SaveStore: export / import', () => {
     expect(validateProjectShape({ ...bytronicsMc1Project(), addOnInstructions: {} })).toMatch(/Add-On Instruction list/);
     expect(validateProjectShape({ ...bytronicsMc1Project(), modules: 3 })).toMatch(/modules/);
     expect(validateProjectShape({ ...bytronicsMc1Project(), programs: [{ name: 'P', routines: [{ name: 'R', type: 'RLL' }] }] })).toMatch(/no rungs list/);
+  });
+
+  it('validateProjectShape rejects values of the wrong type that would crash the hardware check, the verify or the editor', () => {
+    const bad = (fn: (p: Record<string, any>) => void) => {
+      const p = bytronicsMc1Project() as unknown as Record<string, any>;
+      fn(p);
+      return validateProjectShape(p);
+    };
+    // the hardware fit check (rackMismatches) reads these as text and slot numbers
+    expect(bad((p) => (p.controller.catalog = 42))).toMatch(/controller catalog number .* malformed/);
+    expect(bad((p) => (p.modules = [{ slot: 1 }]))).toMatch(/module .*malformed \(it needs a slot number and a catalog number\)/);
+    expect(bad((p) => (p.modules = [null]))).toMatch(/module .*malformed/);
+    expect(bad((p) => (p.modules = [{ slot: 1, catalog: 7 }]))).toMatch(/module .*malformed/);
+    expect(bad((p) => (p.modules[0].slot = '1'))).toMatch(/module 'Discrete_IO' in the I\/O configuration is malformed/);
+    expect(bad((p) => (p.modules[0].channels = 5))).toMatch(/slot 1 .*channel configuration/);
+    // entries the controller's verify and the editor read
+    expect(bad((p) => (p.tags = [null]))).toMatch(/A tag in the controller tags is malformed/);
+    expect(bad((p) => (p.tags[0].alias = 5))).toMatch(/Tag 'AI0' in the controller tags is malformed/);
+    expect(bad((p) => (p.tags[0].dataType = 5))).toMatch(/Tag 'AI0' .* has no data type/);
+    expect(bad((p) => (p.tags[0].dims = 'x'))).toMatch(/Tag 'AI0'/);
+    expect(bad((p) => (p.programs[0].tags = 5))).toMatch(/tag list of program MainProgram/);
+    expect(bad((p) => (p.programs[0].tags = [null]))).toMatch(/A tag in program MainProgram/);
+    expect(bad((p) => (p.programs[0].mainRoutine = 5))).toMatch(/Program MainProgram is malformed/);
+    expect(bad((p) => (p.programs[0].routines[0].rungs = [null]))).toMatch(/Rung 0 of routine MainRoutine/);
+    expect(bad((p) => (p.programs[0].routines[0].rungs[3] = { text: 5 }))).toMatch(/Rung 3 of routine MainRoutine/);
+    expect(bad((p) => (p.programs[0].routines[0].type = 5))).toMatch(/A routine in program MainProgram/);
+    expect(bad((p) => (p.tasks = [null]))).toMatch(/A task in the file/);
+    expect(bad((p) => delete p.tasks[0].programs)).toMatch(/Task 'MainTask' has no list of program names/);
+    expect(bad((p) => (p.dataTypes = [null]))).toMatch(/A data type in the file/);
+    expect(bad((p) => p.dataTypes.push({ name: 'U', members: [null] }))).toMatch(/member of data type 'U'/);
+    expect(bad((p) => (p.faultHandler = 5))).toMatch(/fault handler/);
+    // values that are only wrong (not of the wrong type) are the verify's job
+    expect(bad((p) => (p.controller.catalog = 'LX-C30'))).toBeNull();
+    expect(bad((p) => (p.modules[0].slot = 99))).toBeNull();
+    expect(bad((p) => (p.controller.scanPeriodMs = 'x'))).toBeNull();
+    // and the AOI verify reports malformed definitions itself
+    expect(bad((p) => (p.addOnInstructions[0].parameters = [null]))).toBeNull();
+  });
+
+  it('every built-in project of every machine passes the shape check', () => {
+    for (const def of Object.values(MACHINES)) {
+      for (const p of machinePresets(def)) expect([def.kind, p.id, validateProjectShape(p.project())]).toEqual([def.kind, p.id, null]);
+      expect(validateProjectShape(sampleProject(def))).toBeNull();
+      expect(validateProjectShape(starterProject(def))).toBeNull();
+    }
+  });
+
+  it('refuses to import a controller catalog or module of the wrong type (it would crash the Open dialog and the reload)', () => {
+    const { store, storage } = setup();
+    for (const fn of [
+      (p: any) => (p.controller.catalog = 42),
+      (p: any) => (p.modules = [{ slot: 1 }]),
+      (p: any) => (p.modules = [null]),
+      (p: any) => (p.modules = [{ slot: 1, catalog: 7 }]),
+    ]) {
+      const p = bytronicsMc1Project();
+      fn(p);
+      const r = store.importJson(JSON.stringify(p));
+      expect(r.ok).toBe(false);
+      expect(store.importJson(JSON.stringify({ format: SAVE_FORMAT, version: 1, machine: 'bytronic', name: 'x', project: p })).ok).toBe(false);
+    }
+    expect(storage.data[savesKey('bay2')]).toBeUndefined();
+    // a stored entry of that shape (an import from before this check) is not listed
+    const good = { id: 'user-1', name: 'Good', created: 1, modified: 2, project: bytronicsMc1Project() };
+    const p42 = bytronicsMc1Project() as any;
+    p42.controller.catalog = 42;
+    const s2 = setup({ storage: memoryStorage({ [savesKey('bay2')]: JSON.stringify([good, { ...good, id: 'user-2', name: 'Bad', project: p42 }]) }) }).store;
+    expect(s2.list().filter((s) => !s.builtIn).map((s) => s.name)).toEqual(['Good']);
+    expect(s2.storedProject('user-2')).toBeUndefined();
   });
 });
 

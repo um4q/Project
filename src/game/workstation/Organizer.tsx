@@ -2,10 +2,12 @@
  * Controller Organizer: controller tags, tasks / programs / routines, the
  * Add-On Instruction definitions (read-only) and the I/O configuration with
  * live LED strips of the digital modules (inputs and outputs of combination
- * modules on one slot).
+ * modules on one slot). A strip is live only while the controller runs a
+ * module of that catalog in the slot; otherwise it is dimmed and off.
  */
 import { useState } from 'react';
 import { catalogEntry, hasDigitalInputs, hasDigitalOutputs, isComboModule } from '../../plc';
+import { liveSlot } from './live';
 import { addRoutine, deleteRoutine } from './projectEdit';
 import type { WsApi, WsTab } from './wsTypes';
 
@@ -35,7 +37,6 @@ export function Organizer({ api, active }: Props) {
     setCollapsed(n);
   };
   const open = (k: string) => !collapsed.has(k);
-  const io = bay.controller.io;
   const errRoutines = new Set(api.verify.errors.filter((e) => e.routine).map((e) => `${e.program ?? ''}/${e.routine}`.toLowerCase()));
   const errAois = new Set(api.verify.errors.filter((e) => e.aoi).map((e) => e.aoi!.toLowerCase()));
   const aois = p.addOnInstructions ?? [];
@@ -161,12 +162,18 @@ export function Organizer({ api, active }: Props) {
 
   const modules = [...(p.modules ?? [])].sort((a, b) => a.slot - b.slot).map((m) => {
     const entry = catalogEntry(m.catalog);
-    const f = io.slot(m.slot);
+    // live bits only from a module of this catalog: another module in the slot (other hardware) is not this one
+    const f = liveSlot(bay.controller, m);
+    const noLive = `No live values: the controller does not run a ${m.catalog} in slot ${m.slot}`;
     const din = entry && hasDigitalInputs(entry.kind) ? entry.inputCount : 0;
     const dout = entry && hasDigitalOutputs(entry.kind) ? entry.outputCount : 0;
     const combo = !!entry && isComboModule(entry.kind);
     const strip = (dir: 'in' | 'out', n: number, word: number) => (
-      <div className={`ws-leds ${dir}`} title={combo ? (dir === 'in' ? 'Inputs' : 'Outputs') : undefined}>
+      <div
+        className={`ws-leds ${dir}${f ? '' : ' nolive'}`}
+        title={f ? (combo ? (dir === 'in' ? 'Inputs' : 'Outputs') : undefined) : noLive}
+        data-testid={`leds-${m.slot}-${dir}`}
+      >
         {combo && <i className="ws-leds-lb">{dir === 'in' ? 'I' : 'O'}</i>}
         {Array.from({ length: n }, (_, i) => (
           <span key={i} className={(word >>> i) & 1 ? 'on' : ''} />

@@ -266,3 +266,9 @@
   color: #fff;
   font-weight: 600;
 }
+.tb-sub .ws-hw-chip {
+  background: #5a1f1f;
+  color: #ffc9c9;
+  border-color: #a33a3a;
+  cursor: help;
+}

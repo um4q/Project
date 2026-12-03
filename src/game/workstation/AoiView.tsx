@@ -5,20 +5,22 @@
  * the project but does not execute them.
  */
 import { useMemo } from 'react';
-import { aoiTypeText, aoiUsage, findAoi } from './aoiInfo';
+import { aoiDisplay, aoiUsage, findAoi } from './aoiInfo';
 import type { WsApi } from './wsTypes';
 
-const yesNo = (v: boolean | undefined) => (v ? 'Yes' : '');
+const yesNo = (v: boolean) => (v ? 'Yes' : '');
 
 export function AoiView({ api, name }: { api: WsApi; name: string }) {
   const p = api.bay.project;
-  const aoi = findAoi(p, name);
+  const def = findAoi(p, name);
   const usage = useMemo(() => aoiUsage(p, name), [p, name]);
+  // the definition as text: a malformed part (a verify error) shows empty instead of breaking the view
+  const aoi = useMemo(() => (def ? aoiDisplay(def) : null), [def]);
   const errors = api.verify.errors.filter((e) => e.aoi && e.aoi.toLowerCase() === name.toLowerCase());
   if (!aoi) return <div className="ws-empty-pane">There is no Add-On Instruction '{name}' in this project.</div>;
-  const params = aoi.parameters ?? [];
-  const locals = aoi.localTags ?? [];
-  const routines = aoi.routines ?? [];
+  const params = aoi.parameters;
+  const locals = aoi.localTags;
+  const routines = aoi.routines;
 
   return (
     <div className="ws-tags ws-aoi">
@@ -100,17 +102,19 @@ export function AoiView({ api, name }: { api: WsApi; name: string }) {
               <th style={{ width: 70 }}>Usage</th>
               <th style={{ width: 64 }}>Required</th>
               <th style={{ width: 56 }}>Visible</th>
+              <th style={{ width: 96 }}>External Access</th>
               <th>Description</th>
             </tr>
           </thead>
           <tbody>
-            {params.map((prm) => (
-              <tr key={prm.name}>
+            {params.map((prm, i) => (
+              <tr key={i}>
                 <td className="name">{prm.name}</td>
                 <td className="type">{prm.dataType}</td>
                 <td>{prm.usage}</td>
                 <td className="center">{yesNo(prm.required)}</td>
                 <td className="center">{yesNo(prm.visible)}</td>
+                <td className={prm.externalAccess === '—' ? 'ws-dim center' : ''}>{prm.externalAccess}</td>
                 <td className="ws-dim" title={prm.description}>
                   {prm.description}
                 </td>
@@ -118,7 +122,7 @@ export function AoiView({ api, name }: { api: WsApi; name: string }) {
             ))}
             {!params.length && (
               <tr>
-                <td colSpan={6} className="ws-dim center">
+                <td colSpan={7} className="ws-dim center">
                   No parameters
                 </td>
               </tr>
@@ -132,14 +136,16 @@ export function AoiView({ api, name }: { api: WsApi; name: string }) {
             <tr>
               <th style={{ width: 130 }}>Name</th>
               <th style={{ width: 150 }}>Data Type</th>
+              <th style={{ width: 96 }}>External Access</th>
               <th>Description</th>
             </tr>
           </thead>
           <tbody>
-            {locals.map((l) => (
-              <tr key={l.name}>
+            {locals.map((l, i) => (
+              <tr key={i}>
                 <td className="name">{l.name}</td>
-                <td className="type">{aoiTypeText(l)}</td>
+                <td className="type">{l.type}</td>
+                <td className={l.externalAccess === '—' ? 'ws-dim center' : ''}>{l.externalAccess}</td>
                 <td className="ws-dim" title={l.description}>
                   {l.description}
                 </td>
@@ -147,7 +153,7 @@ export function AoiView({ api, name }: { api: WsApi; name: string }) {
             ))}
             {!locals.length && (
               <tr>
-                <td colSpan={3} className="ws-dim center">
+                <td colSpan={4} className="ws-dim center">
                   No local tags
                 </td>
               </tr>
@@ -156,8 +162,8 @@ export function AoiView({ api, name }: { api: WsApi; name: string }) {
         </table>
 
         <div className="ws-aoi-h">Routines ({routines.length})</div>
-        {routines.map((r) => (
-          <div key={r.name} className="ws-aoi-routine">
+        {routines.map((r, i) => (
+          <div key={i} className="ws-aoi-routine">
             <div className="ws-aoi-routine-head">
               <b>{r.name}</b> <span className="ws-badge">{r.type}</span>
               {r.blocks && <span className="ws-dim"> {r.blocks.length} block(s), in execution order</span>}

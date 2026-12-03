@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Bay } from '../../../sim/bay';
-import { BYT, PART, type BytPart, type BytronicState } from '../../../sim/machines/bytronic';
+import { BYT, flightDogs, PART, type BytPart, type BytronicState } from '../../../sim/machines/bytronic';
 import { LED_GEO, MAT, PEG_GEO, PEG_MAT, RING_GEO, RING_MAT } from './materials';
 import type { LedDef } from './rig';
 
@@ -154,7 +154,8 @@ export function ChainFlights({ bay }: { bay: Bay }) {
     const s = bay.machine.state as BytronicState;
     let n = 0;
     // dogs turn round the sprockets just past the chain ends
-    for (let sp = s.flightPhase; sp <= CHAIN_LEN + 0.01 && n < MAX_DOGS; sp += BYT.flightPitch) {
+    for (const sp of flightDogs(s.flightPhase)) {
+      if (n >= MAX_DOGS) break;
       _m.makeTranslation(BYT.chain.x0 + sp, BYT.chain.y + BYT.dogH / 2, BYT.chain.z);
       m.setMatrixAt(n++, _m);
     }

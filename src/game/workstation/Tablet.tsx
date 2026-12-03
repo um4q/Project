@@ -2,8 +2,10 @@
  * Handheld tablet (Tab anywhere): the near bay's machine card with its open
  * save file, I/O map with live LEDs, alarms and stats, controller mode with
  * Run/Program, and a small watch list. A bay picker switches to any other bay.
+ * The I/O map lists the machine's wired points with the tags of the project
+ * the controller runs; a point that project has no alias for shows "(no tag)".
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { world } from '../worldInstance';
 import { useGame } from '../store';
 import { useTick } from '../useTick';
@@ -11,8 +13,10 @@ import { readLive } from './live';
 import { fmtScan, formatValue } from './operandInfo';
 import { WatchList } from './WatchList';
 import { baySaveState, saveLabel } from './saveActions';
-import { rackLayout } from '../../sim/rack';
+import { aliasesByAddress } from '../../sim/rack';
 import type { AnalogPoint } from '../../sim/types';
+import { hardwareChip } from './hardware';
+import { pointLabel, wiredPoints, type PointLabel } from './pointLabels';
 import type { Bay } from '../../sim/bay';
 import { scaleToEngineering } from '../../plc';
 import { statLabel, statValue } from '../ui/statLabel';
@@ -63,9 +67,15 @@ export function Tablet() {
   const stats = Object.entries(bay.machine.stats ?? {});
   const alarms = bay.machine.alarms ?? [];
   const fault = c.majorFault;
-  const slots = rackLayout(def).slots;
+  const slots = bay.rack.slots;
   const hasAnalog = (slots.ai !== undefined && (def.io.analogIn?.length ?? 0) > 0) || (slots.ao !== undefined && (def.io.analogOut?.length ?? 0) > 0);
   const saveState = baySaveState(bay);
+  const hwChip = hardwareChip(bay.project, bay.rack);
+  // tag names of the project the controller runs (else the editor's)
+  const runProject = c.project ?? bay.project;
+  const aliases = useMemo(() => aliasesByAddress(runProject), [runProject]);
+  const wired = useMemo(() => wiredPoints(def, bay.rack), [def, bay.rack]);
+  const label = (address: string) => pointLabel(address, aliases, wired);
 
   return (
     <div className="tb-back" onMouseDown={(e) => e.target === e.currentTarget && close()}>
@@ -138,6 +148,11 @@ export function Tablet() {
                 >
                   <span className="ws-dim">Save file</span> <b>{saveState.label}</b>
                   {saveState.modified && <span className="ws-chip warn">{saveState.save ? 'unsaved changes' : 'not saved'}</span>}
+                  {hwChip && (
+                    <span className="ws-chip warn ws-hw-chip" title={hwChip.title}>
+                      hardware mismatch
+                    </span>
+                  )}
                 </div>
                 <div className="tb-sub">
                   {c.project ? c.project.controller.name : 'No project downloaded'}
@@ -216,7 +231,9 @@ export function Tablet() {
                           <span className={`ws-led in${bay.io.getInput(p.point) ? ' on' : ''}`} />
                         </td>
                         <td className="mono">I.Data.{p.point}</td>
-                        <td className="name">{p.tag}</td>
+                        <td className="name">
+                          <TagCell label={label(`Local:${slots.di}:I.Data.${p.point}`)} />
+                        </td>
                         <td className="ws-dim" title={p.description}>
                           {p.description}
                         </td>
@@ -231,7 +248,9 @@ export function Tablet() {
                           <span className={`ws-led out${bay.io.getOutput(p.point) ? ' on' : ''}`} />
                         </td>
                         <td className="mono">O.Data.{p.point}</td>
-                        <td className="name">{p.tag}</td>
+                        <td className="name">
+                          <TagCell label={label(`Local:${slots.do}:O.Data.${p.point}`)} />
+                        </td>
                         <td className="ws-dim" title={p.description}>
                           {p.description}
                         </td>
@@ -242,16 +261,22 @@ export function Tablet() {
                         <td colSpan={4}>Analog inputs - slot {slots.ai}</td>
                       </tr>
                     )}
-                    {slots.ai !== undefined && def.io.analogIn?.map((a) => (
-                      <tr key={`ai${a.channel}`}>
-                        <td className="val tb-an">{formatValue(roundTo(readLive(c, a.tag) ?? fieldAnalogIn(bay, slots.ai, a), 2), 'REAL')}</td>
-                        <td className="mono">I.Ch{a.channel}Data</td>
-                        <td className="name">{a.tag}</td>
-                        <td className="ws-dim" title={a.description}>
-                          {a.description} ({a.units})
-                        </td>
-                      </tr>
-                    ))}
+                    {slots.ai !== undefined &&
+                      def.io.analogIn?.map((a) => {
+                        const lb = label(`Local:${slots.ai}:I.Ch${a.channel}Data`);
+                        return (
+                          <tr key={`ai${a.channel}`}>
+                            <td className="val tb-an">{formatValue(roundTo((lb.kind === 'tag' ? readLive(c, lb.tag) : undefined) ?? fieldAnalogIn(bay, slots.ai, a), 2), 'REAL')}</td>
+                            <td className="mono">I.Ch{a.channel}Data</td>
+                            <td className="name">
+                              <TagCell label={lb} />
+                            </td>
+                            <td className="ws-dim" title={a.description}>
+                              {a.description} ({a.units})
+                            </td>
+                          </tr>
+                        );
+                      })}
                     {slots.ao !== undefined && (def.io.analogOut?.length ?? 0) > 0 && (
                       <tr className="tb-sec">
                         <td colSpan={4}>Analog outputs - slot {slots.ao}</td>
@@ -261,7 +286,9 @@ export function Tablet() {
                       <tr key={`ao${a.channel}`}>
                         <td className="val tb-an">{formatValue(roundTo(bay.io.getAnalogOut(a.channel), 2), 'REAL')}</td>
                         <td className="mono">O.Ch{a.channel}Data</td>
-                        <td className="name">{a.tag}</td>
+                        <td className="name">
+                          <TagCell label={label(`Local:${slots.ao}:O.Ch${a.channel}Data`)} />
+                        </td>
                         <td className="ws-dim" title={a.description}>
                           {a.description} ({a.units})
                         </td>
@@ -276,6 +303,16 @@ export function Tablet() {
         <div className="tb-home" />
       </div>
     </div>
+  );
+}
+
+/** Tag column of the I/O map: the project's tag, or "(no tag)" for a wired point it does not alias. */
+function TagCell({ label }: { label: PointLabel }) {
+  if (label.kind === 'tag') return <>{label.tag}</>;
+  return (
+    <span className="ws-notag" title={label.kind === 'noTag' ? `${label.text}: the running project has no alias tag for this point` : undefined}>
+      {label.kind === 'noTag' ? '(no tag)' : label.text}
+    </span>
   );
 }
 

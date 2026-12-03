@@ -1,6 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import { dint, timer } from './helpers';
-import { Controller, ladderProject, AOI_BLOCK_TYPES, aoiNotExecutableMessage, addOnInstructionNames, type AOIDef, type ProjectDef, type TagDef, type UDTDef } from '../index';
+import {
+  Controller,
+  ladderProject,
+  AOI_BLOCK_TYPES,
+  AOI_EXTERNAL_ACCESS,
+  aoiNotExecutableMessage,
+  addOnInstructionNames,
+  type AOIDef,
+  type AOIExternalAccess,
+  type ProjectDef,
+  type TagDef,
+  type UDTDef,
+} from '../index';
 
 /** A function block process model like the ones in the trainee's template. */
 const model = (name: string, extra: Partial<AOIDef> = {}): AOIDef => ({
@@ -137,6 +149,28 @@ describe('Add-On Instruction definitions: verify', () => {
     expect(m).toMatch(/routine 'Chart' has invalid type 'SFC'/);
   });
 
+  it('external access: Read/Write, Read Only or None; anything else is an error', () => {
+    expect(AOI_EXTERNAL_ACCESS).toEqual(['Read/Write', 'Read Only', 'None']);
+    const ok = model('A1');
+    ok.parameters[0].externalAccess = 'Read Only';
+    ok.parameters[2].externalAccess = 'Read/Write';
+    ok.localTags[0].externalAccess = 'None';
+    expect(messages({ aois: [ok] })).toBe('');
+
+    const bad = model('A2');
+    bad.parameters[2].externalAccess = 'ReadWrite' as AOIExternalAccess;
+    bad.parameters[3].externalAccess = 'read only' as AOIExternalAccess;
+    bad.localTags[1].externalAccess = 1 as unknown as AOIExternalAccess;
+    const e = errors({ aois: [bad] });
+    expect(e.map((x) => x.message)).toEqual([
+      "Add-On Instruction 'A2': parameter 'CO_RAW' has invalid external access 'ReadWrite' ('Read/Write', 'Read Only', 'None')",
+      "Add-On Instruction 'A2': parameter 'PV_RAW' has invalid external access 'read only' ('Read/Write', 'Read Only', 'None')",
+      "Add-On Instruction 'A2': local tag 'DEDT_01' has invalid external access '1' ('Read/Write', 'Read Only', 'None')",
+    ]);
+    expect(e.every((x) => x.severity === 'error' && x.aoi === 'A2')).toBe(true);
+    expect(new Controller().download(project({ aois: [bad] })).ok).toBe(false);
+  });
+
   it('an AOI cannot contain itself', () => {
     expect(messages({ aois: [model('Loop', { localTags: [{ name: 'Me', dataType: 'Loop' }] })] })).toMatch(/local tag 'Me' cannot use the Add-On Instruction itself/);
     const m = messages({
@@ -208,6 +242,17 @@ describe('Add-On Instructions: download / upload', () => {
     expect(c.setMode('RUN')).toBeNull();
     c.advance(100);
     expect(c.upload()!.addOnInstructions).toEqual(aois);
+  });
+
+  it('external access survives download and upload', () => {
+    const a = model('DT1');
+    a.parameters.forEach((p, i) => (p.externalAccess = AOI_EXTERNAL_ACCESS[i % 3]));
+    a.localTags.forEach((l) => (l.externalAccess = 'None'));
+    const c = new Controller();
+    expect(c.download(project({ aois: [a] })).ok).toBe(true);
+    const up = c.upload()!.addOnInstructions![0];
+    expect(up).toEqual(a);
+    expect(up.parameters.map((p) => p.externalAccess)).toEqual(['Read/Write', 'Read Only', 'None', 'Read/Write', 'Read Only']);
   });
 
   it('a project without AOIs uploads without the key', () => {

@@ -43,6 +43,28 @@
  * 60 ms (spring return when the output is off); conveyors only run while their
  * output is on. A hardwired E-stop removes actuator and motor power regardless
  * of the PLC outputs.
+ *
+ * BytronicsMc_1 on this plant sorts, assembles and rejects without a jam while
+ * the line runs nonstop. Its logic also has limits. The plant shows them as the
+ * real trainer would, and nothing here works around them
+ * (src/sim/__tests__/bytronicsMc1Run.test.ts tests them):
+ *  - A peg holds off the sort for a fixed 3 s (TON Clear, started by
+ *    CHAIN_PEG_DETECT), and the timer keeps timing while the chain stands. The peg
+ *    needs about 1.7 s of it, so a Stop or E-stop of 1.3 s or more, with a peg past
+ *    the peg sensor and not yet clear of the sort sensor, lets the sort fire on that
+ *    peg: it jams the chute mouth.
+ *  - E_Stop (input 12) is not in the logic. Running stays latched through an E-stop,
+ *    so the line starts again on release without Start. A reject pulse during the
+ *    E-stop cannot move the unpowered pusher, so that peg goes on to the ASSEMBLED bin.
+ *  - Only a download clears the reject tracking FIFO (CNTRL). Emptying the machine
+ *    (Reset machine) with a part between ASSEMBLY_DETECT and REJECT_AREA_DETECT
+ *    leaves that part's entry behind, and every later part is judged on the result
+ *    of the part before it.
+ *  - The first scan after a download resets Ring_Queue (S:FS) whatever the chute
+ *    holds. Rings left in the chute are not counted, so a later run of rings
+ *    overfills the chute.
+ * After a jam or with a stale FIFO or count, the way out is Reset machine, then a
+ * download (Open or Load default): an empty machine matches the project's power-up state.
  */
 import { BaseMachine, rng } from '../machineBase';
 import type { FieldIO, MachineDef, PanelControl, SampleProgram } from '../types';
@@ -330,6 +352,20 @@ function silhouetteR(p: BytPart): number {
   return p.kind === 'ring' || p.rings > 0 ? PART.ringRo : PART.pegR;
 }
 
+/**
+ * Chain path coordinates of the flight dogs on the top run for a flight phase
+ * (BytronicState.flightPhase), upstream first, up to the dog turning round the
+ * head sprocket. The 3D view draws the dogs from this.
+ */
+export function flightDogs(phase: number): number[] {
+  const pitch = BYT.flightPitch;
+  const dogs: number[] = [];
+  let sp = phase % pitch;
+  if (sp < 0) sp += pitch;
+  for (; sp <= CHAIN_LEN + 0.01; sp += pitch) dogs.push(sp);
+  return dogs;
+}
+
 // ============================================================================ machine
 
 export class BytronicMachine extends BaseMachine {
@@ -364,8 +400,9 @@ export class BytronicMachine extends BaseMachine {
       flying: [],
       bins: { assembled: [], reject: [], overflow: [] },
       magazine: [],
-      // the first flight reaches the magazine about 0.4 s after the chain starts
-      flightPhase: FEED_S - 0.05,
+      // the first flight reaches the magazine about 0.4 s after the chain starts; the phase is the
+      // first dog's position (0 .. pitch), so every dog on the top run is in place before the chain moves
+      flightPhase: (FEED_S - 0.05) % BYT.flightPitch,
       chainTravel: 0,
       beltTravel: 0,
       chainSpeed: 0,

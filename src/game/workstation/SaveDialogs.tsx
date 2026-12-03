@@ -6,7 +6,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SaveInfo, SaveStore } from '../../sim/saves';
-import { downloadText, fmtTime } from './saveActions';
+import type { RackLayout } from '../../sim/types';
+import { dialogImportMessage, downloadText, fmtTime, saveHardwareBadge } from './saveActions';
 import type { ToastKind } from './wsTypes';
 
 // ---------------------------------------------------------------------------- Save As
@@ -97,6 +98,8 @@ interface OpenProps {
   store: SaveStore;
   /** Bay title for the dialog heading */
   title: string;
+  /** The bay's controller and rack: saves made for other hardware get an "other machine" badge */
+  rack: RackLayout;
   /** Id of the save open in the editor (null: Untitled) */
   currentId: string | null;
   /** The editor project differs from the current save */
@@ -110,10 +113,12 @@ interface OpenProps {
   onChange(): void;
 }
 
-export function OpenDialog({ store, title, currentId, modified, onOpen, onClose, ask, toast, onChange }: OpenProps) {
+export function OpenDialog({ store, title, rack, currentId, modified, onOpen, onClose, ask, toast, onChange }: OpenProps) {
   const [rev, setRev] = useState(0);
   // `rev` re-reads the store after a change made in this dialog
   const list = useMemo(() => store.list(), [store, rev]);
+  /** Saves that do not fit this bay's controller / rack (opening them loads the editor only) */
+  const hardware = useMemo(() => new Map(list.map((s) => [s.id, saveHardwareBadge(store, rack, s.id)])), [list, store, rack]);
   const [selected, setSelected] = useState<string | null>(() => currentId ?? list[0]?.id ?? null);
   const [renaming, setRenaming] = useState<{ id: string; text: string; error?: string } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -225,9 +230,8 @@ export function OpenDialog({ store, title, currentId, modified, onOpen, onClose,
       return;
     }
     changed(r.save.id);
-    const notes = [...r.warnings];
-    if (r.verifyErrors.length) notes.push(`It has ${r.verifyErrors.length} verify error(s): opening it loads it into the editor without downloading.`);
-    toast(`Imported ${file.name} as '${r.save.name}'.${notes.length ? ' ' + notes.join(' ') : ''}`, r.verifyErrors.length || r.warnings.length ? 'info' : 'ok');
+    const m = dialogImportMessage(r, file.name, saveHardwareBadge(store, rack, r.save.id));
+    toast(m.text, m.kind);
     focusList();
   };
 
@@ -265,6 +269,7 @@ export function OpenDialog({ store, title, currentId, modified, onOpen, onClose,
   const row = (s: SaveInfo) => {
     const isCur = s.id === currentId;
     const isSel = s.id === selected;
+    const hw = hardware.get(s.id) ?? null;
     return (
       <tr
         key={s.id}
@@ -322,6 +327,11 @@ export function OpenDialog({ store, title, currentId, modified, onOpen, onClose,
                     open{modified ? ' *' : ''}
                   </span>
                 )}
+                {hw && (
+                  <span className="ws-badge hw" data-testid="save-hw-badge" title={hw.title}>
+                    {hw.text}
+                  </span>
+                )}
               </div>
               {s.description && <div className="ws-save-desc">{s.description}</div>}
             </>
@@ -371,7 +381,16 @@ export function OpenDialog({ store, title, currentId, modified, onOpen, onClose,
         </div>
         <div className="ws-dialog-hint ws-dim">↑↓ select · Enter / double-click open · F2 rename · Del delete · Esc close</div>
         <div className="ws-row ws-dialog-actions">
-          <button className="ws-btn primary" disabled={!sel} onClick={() => sel && onOpen(sel.id)} title="Replace the editor project, download it and go to Run">
+          <button
+            className="ws-btn primary"
+            disabled={!sel}
+            onClick={() => sel && onOpen(sel.id)}
+            title={
+              sel && hardware.get(sel.id)
+                ? 'Made for other hardware: loads it into the editor only (this bay refuses the download)'
+                : 'Replace the editor project, download it and go to Run'
+            }
+          >
             Open
           </button>
           <button className="ws-btn" disabled={!sel} onClick={() => duplicate(sel)} title="Copy into a new save file you can change">

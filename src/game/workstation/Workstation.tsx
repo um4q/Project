@@ -20,7 +20,19 @@ import { Organizer } from './Organizer';
 import { WatchList } from './WatchList';
 import { OpenDialog, SaveAsDialog } from './SaveDialogs';
 import { addTag, getProgram, scopeTags, undefinedTagFix } from './projectEdit';
-import { downloadText, exportEditorProject, importIntoEditor, openSaveInBay, saveAsSuggestion } from './saveActions';
+import {
+  commitEditorProject,
+  downloadText,
+  editorImportMessage,
+  exportEditorProject,
+  importIntoEditor,
+  openOutcomeMessage,
+  openSaveInBay,
+  saveAsInBay,
+  saveAsSuggestion,
+  saveCurrentInBay,
+} from './saveActions';
+import { downloadRefusal, hardwareChip, hardwareSummary, verifyForBay } from './hardware';
 import { baySaves, parseProjectFile } from '../../sim/saves';
 import { addWatch } from './watch';
 import { fmtScan } from './operandInfo';
@@ -86,7 +98,11 @@ function WorkstationView({ bay }: { bay: Bay }) {
   const modified = saves.isModified(project);
   const modalOpen = !!confirm || !!dialog;
 
-  const verify = useMemo(() => c.verify(structuredClone(project)), [c, project]);
+  /** Where the editor project does not fit the bay's controller and rack (part of Verify; download is refused) */
+  const hardwareErrors = useMemo(() => bay.hardwareErrors(project), [bay, project]);
+  const hwChip = useMemo(() => hardwareChip(project, bay.rack), [bay, project]);
+  // the hardware errors come first in verify.errors (see verifyForBay)
+  const verify = useMemo(() => verifyForBay(bay, project), [bay, project]);
 
   useEffect(() => {
     rootRef.current?.focus();
@@ -157,15 +173,17 @@ function WorkstationView({ bay }: { bay: Bay }) {
     setBottomTab('errors');
     setBottomOpen(true);
     if (verify.ok) toast(`Verify complete - 0 errors, ${verify.warnings.length} warning(s)`, 'ok');
+    else if (hardwareErrors.length)
+      toast(`Verify found ${verify.errors.length} error(s) - the project was made for other hardware than this bay's. ${hardwareSummary(hardwareErrors)}`, 'err');
     else toast(`Verify found ${verify.errors.length} error(s)`, 'err');
   };
 
   const doDownload = () => {
-    const v = c.verify(structuredClone(bay.project));
+    const v = verifyForBay(bay);
     if (!v.ok) {
       setBottomTab('errors');
       setBottomOpen(true);
-      toast(`Download refused: ${v.errors.length} error(s). Fix them and download again.`, 'err');
+      toast(downloadRefusal(v.errors, bay.hardwareErrors(bay.project)), 'err');
       bump();
       return;
     }
@@ -238,14 +256,12 @@ function WorkstationView({ bay }: { bay: Bay }) {
     const doImport = () => {
       const r = importIntoEditor(bay, saves, parsed, file.name);
       resetTabs();
-      const what = r.name ? `'${r.name}'` : file.name;
-      const notes = [...r.warnings];
-      if (r.verifyErrors.length) {
-        notes.push(`It has ${r.verifyErrors.length} verify error(s) to fix before it can be downloaded.`);
+      if (r.verifyErrors.length || r.hardwareErrors.length) {
         setBottomTab('errors');
         setBottomOpen(true);
-      } else notes.push('Download it to run it.');
-      toast(`Imported ${what} into the editor - Save (Ctrl+S) to keep it as a save file. ${notes.join(' ')}`, r.verifyErrors.length || r.warnings.length ? 'info' : 'ok');
+      }
+      const m = editorImportMessage(r, r.name ? `'${r.name}'` : file.name);
+      toast(m.text, m.kind);
       bump();
     };
     if (modified) ask(`Replace the project in the editor with ${file.name}? Unsaved changes${editorName ? ` to '${editorName}'` : ''} are lost.`, doImport, 'Import');
@@ -253,11 +269,13 @@ function WorkstationView({ bay }: { bay: Bay }) {
   };
 
   const verifyNote = () =>
-    !verify.ok
-      ? ` - it has ${verify.errors.length} verify error(s): it cannot be downloaded until they are fixed (until then a page reload starts this bay with the default project)`
-      : bay.dirty
-        ? ' (with edits that are not downloaded yet)'
-        : '';
+    hardwareErrors.length
+      ? ' - it was made for other hardware and cannot be downloaded to this bay (a page reload starts this bay with the default project)'
+      : !verify.ok
+        ? ` - it has ${verify.errors.length} verify error(s): it cannot be downloaded until they are fixed (until then a page reload starts this bay with the default project)`
+        : bay.dirty
+          ? ' (with edits that are not downloaded yet)'
+          : '';
 
   /**
    * Save (Ctrl+S): overwrite the current user save file. A built-in save is
@@ -265,9 +283,9 @@ function WorkstationView({ bay }: { bay: Bay }) {
    * working copy (restored on page load) is saved either way.
    */
   const saveProject = () => {
-    bay.save();
-    const cur = saves.current();
-    if (!cur || cur.builtIn) {
+    const r = saveCurrentInBay(bay, saves);
+    if (!r) {
+      const cur = saves.current();
       const hint = cur ? null : saves.untitledHint();
       openSaveAs(
         cur
@@ -276,9 +294,8 @@ function WorkstationView({ bay }: { bay: Bay }) {
       );
       return;
     }
-    const r = saves.overwrite(cur.id, bay.project);
     if (!r.ok) toast(`Save failed: ${r.error}`, 'err');
-    else toast(`Saved '${cur.name}'${verifyNote()}`, verify.ok ? 'ok' : 'err');
+    else toast(`Saved '${r.save.name}'${verifyNote()}${r.storageError ? `. ${r.storageError}` : ''}`, verify.ok && !r.storageError ? 'ok' : 'err');
     bump();
   };
 
@@ -288,12 +305,10 @@ function WorkstationView({ bay }: { bay: Bay }) {
   };
 
   const submitSaveAs = (name: string, description: string): string | null => {
-    const r = saves.saveAs(name, bay.project, description);
+    const r = saveAsInBay(bay, saves, name, description);
     if (!r.ok) return r.error;
-    saves.setCurrent(r.save.id);
-    bay.save();
     closeDialog();
-    toast(`Saved as '${r.save.name}'${verifyNote()}`, verify.ok ? 'ok' : 'err');
+    toast(`Saved as '${r.save.name}'${verifyNote()}${r.storageError ? `. ${r.storageError}` : ''}`, verify.ok && !r.storageError ? 'ok' : 'err');
     bump();
     return null;
   };
@@ -306,14 +321,13 @@ function WorkstationView({ bay }: { bay: Bay }) {
       const r = openSaveInBay(bay, saves, id);
       setDialog(null);
       resetTabs();
-      if (!r.ok) toast(r.error, 'err');
-      else if (r.downloaded) {
-        toast(`Opened '${r.save.name}' - downloaded, controller in Run`, 'ok');
-        reportFaultSoon();
-      } else {
+      const m = openOutcomeMessage(r);
+      toast(m.text, m.kind);
+      if (r.ok && r.downloaded) reportFaultSoon();
+      else if (r.ok) {
+        // the reasons (hardware or verify errors) are listed in the Errors pane
         setBottomTab('errors');
         setBottomOpen(true);
-        toast(`Opened '${r.save.name}' in the editor only: ${r.errors.length} verify error(s), not downloaded. The controller keeps running its program.`, 'err');
       }
       restoreFocus();
       bump();
@@ -472,6 +486,16 @@ function WorkstationView({ bay }: { bay: Bay }) {
             </span>
           )}
         </span>
+        {hwChip && (
+          <span
+            className="ws-chip warn ws-hw-chip"
+            data-testid="ws-hw-mismatch"
+            title={hwChip.title}
+            onClick={() => (setBottomTab('errors'), setBottomOpen(true))}
+          >
+            ⚠ {hwChip.text}
+          </span>
+        )}
         <span className="ws-sep">|</span>
         <span className="ws-ctrl-name" title={project.controller.catalog}>
           {project.controller.name}
@@ -495,11 +519,11 @@ function WorkstationView({ bay }: { bay: Bay }) {
               `Start a new empty program? Rungs and internal tags are removed (I/O tags are kept).${modified ? ' Unsaved changes in the editor are lost.' : ''} The new project is Untitled until you use Save As, and nothing changes in the controller until you download.`,
               () => {
                 bay.loadStarter();
-                saves.setCurrent(null);
-                bay.save();
+                const storageError = commitEditorProject(bay, saves, null);
                 resetTabs();
                 bump();
-                toast('New empty program - write your rungs, then Download', 'ok');
+                if (storageError) toast(`New empty program. ${storageError}`, 'err');
+                else toast('New empty program - write your rungs, then Download', 'ok');
               },
               'New program',
             )
@@ -678,7 +702,7 @@ function WorkstationView({ bay }: { bay: Bay }) {
                 {allIssues.map((e, i) => (
                   <div
                     key={i}
-                    className={`ws-err-row ${e.severity}${e.routine && e.rung !== undefined ? ' link' : ''}`}
+                    className={`ws-err-row ${e.severity}${e.routine && e.rung !== undefined ? ' link' : ''}${i < hardwareErrors.length ? ' hw' : ''}`}
                     onClick={() => {
                       if (e.routine) openRoutine(e.program ?? project.programs[0].name, e.routine, e.rung);
                       else if (e.tag) openTab({ kind: 'tags', scope: e.scope && e.scope !== 'controller' && getProgram(project, e.scope) ? e.scope : null });
@@ -687,7 +711,7 @@ function WorkstationView({ bay }: { bay: Bay }) {
                     <span className="ic">{e.severity === 'error' ? '✖' : '▲'}</span>
                     <span className="msg">{e.message}</span>
                     {quickFix(e)}
-                    <span className="loc">{errorLocation(e)}</span>
+                    <span className="loc">{i < hardwareErrors.length ? `Bay hardware (${bay.rack.controller.catalog})` : errorLocation(e)}</span>
                   </div>
                 ))}
               </div>
@@ -724,6 +748,7 @@ function WorkstationView({ bay }: { bay: Bay }) {
         <OpenDialog
           store={saves}
           title={bay.title}
+          rack={bay.rack}
           currentId={current?.id ?? null}
           modified={modified}
           onOpen={openSave}

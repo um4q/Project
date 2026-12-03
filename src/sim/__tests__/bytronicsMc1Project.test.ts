@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { Controller, CONTROLLER_CATALOG, catalogEntry, controllerCatalogEntry, type TagDef } from '../../plc';
+import { Controller, CONTROLLER_CATALOG, catalogEntry, controllerCatalogEntry, type AOIExternalAccess, type TagDef } from '../../plc';
 import { bytronicsMc1Project, BYTRONICS_MC1_RUNGS, BYTRONICS_MC1_IO, COMPACT_EMBEDDED_CONTROLLER, DT1_DESCRIPTION, EMBEDDED_AIO, EMBEDDED_DIO } from '../projects/bytronicsMc1';
 
 const IN = { CHAIN_PEG_DETECT: 0, START: 6, STOP: 7 } as const;
@@ -17,6 +17,51 @@ function running(): Controller {
   expect(c.setMode('RUN')).toBeNull();
   return c;
 }
+
+/** The archive's live tag list (text order), without the six Local:1/2:C/I/O module tags. */
+const ARCHIVE_TAG_ORDER = [
+  'AI0', 'AI1', 'AO0', 'AO1', 'Array', 'Assembled', 'ASSEMBLY_DETECT', 'ASSEMBLY_HOPPER_FULL', 'Bad', 'BELT_CONVEYOR',
+  'BELT_PEG_DETECT', 'CHAIN_CONVEYOR', 'CHAIN_PEG_DETECT', 'Clear', 'CNTRL', 'Delay',
+  'DI0', 'DI1', 'DI10', 'DI11', 'DI12', 'DI13', 'DI14', 'DI15', 'DI2', 'DI3', 'DI4', 'DI5', 'DI6', 'DI7', 'DI8', 'DI9',
+  'Dispensing',
+  'DO0', 'DO1', 'DO10', 'DO11', 'DO12', 'DO13', 'DO14', 'DO15', 'DO2', 'DO3', 'DO4', 'DO5', 'DO6', 'DO7', 'DO8', 'DO9',
+  'IN_VALUE', 'OUT_VALUE', 'REJECT_AREA_DETECT', 'REJECT_SOLENOID', 'Reject_timer', 'RING_ASSEMBLED', 'RING_DISPENSING_SOLENOID',
+  'Ring_Queue', 'Running', 'Sorting', 'SORTING_SOLENOID', 'SORT_AREA_DETECT', 'Sort_Timer', 'START', 'STOP',
+];
+
+/** External access per AOI member as stored in the archive (changelog ExtAcc). */
+const EXTERNAL_ACCESS: Record<string, [string, AOIExternalAccess][]> = {
+  DT1: [
+    ['EnableIn', 'Read Only'],
+    ['EnableOut', 'Read Only'],
+    ['CO_RAW', 'Read/Write'],
+    ['PV_RAW', 'Read Only'],
+    ['DT_Array', 'None'],
+    ['DEDT_01', 'None'],
+    ['SCL_01', 'None'],
+    ['SCL_02', 'None'],
+  ],
+  FirstOrder: [
+    ['EnableIn', 'Read Only'],
+    ['EnableOut', 'Read Only'],
+    ['CO_RAW', 'Read/Write'],
+    ['PV_RAW', 'Read Only'],
+    ['LDLG_01', 'None'],
+    ['SCL_01', 'None'],
+    ['SCL_02', 'None'],
+  ],
+  MultiCapa: [
+    ['EnableIn', 'Read Only'],
+    ['EnableOut', 'Read Only'],
+    ['CO_RAW', 'Read Only'],
+    ['PV_RAW', 'Read/Write'],
+    ['LDLG_03', 'None'],
+    ['LDLG_01', 'None'],
+    ['LDLG_02', 'None'],
+    ['SCL_01', 'None'],
+    ['SCL_02', 'None'],
+  ],
+};
 
 const scan = (c: Controller, n = 1) => {
   for (let i = 0; i < n; i++) c.scan();
@@ -40,9 +85,11 @@ describe('BytronicsMc_1 replica: catalogs', () => {
 });
 
 describe('BytronicsMc_1 replica: data read from the archive', () => {
-  it('64 controller tags; modules with their names only (no descriptions in the original)', () => {
+  it("64 controller tags in the archive's tag list order; modules with their names only (no descriptions in the original)", () => {
     const p = bytronicsMc1Project();
     expect(p.tags).toHaveLength(64);
+    expect(ARCHIVE_TAG_ORDER).toHaveLength(64);
+    expect(p.tags!.map((t) => t.name)).toEqual(ARCHIVE_TAG_ORDER);
     expect(p.modules).toEqual([
       { slot: 1, catalog: EMBEDDED_DIO, name: 'Discrete_IO' },
       { slot: 2, catalog: EMBEDDED_AIO, name: 'AI_AO_Module' },
@@ -67,6 +114,23 @@ describe('BytronicsMc_1 replica: data read from the archive', () => {
         ['CO_RAW', 'Input', true, true],
         ['PV_RAW', 'Output', true, true],
       ]);
+    }
+  });
+
+  it('AOI local tags in record (creation) order; MultiCapa starts with LDLG_03', () => {
+    const aois = bytronicsMc1Project().addOnInstructions!;
+    expect(aois.map((a) => [a.name, a.localTags.map((l) => l.name)])).toEqual([
+      ['DT1', ['DT_Array', 'DEDT_01', 'SCL_01', 'SCL_02']],
+      ['FirstOrder', ['LDLG_01', 'SCL_01', 'SCL_02']],
+      ['MultiCapa', ['LDLG_03', 'LDLG_01', 'LDLG_02', 'SCL_01', 'SCL_02']],
+    ]);
+    // hidden compiler members (__l...) are not local tags
+    for (const a of aois) expect(a.localTags.some((l) => l.name.startsWith('__'))).toBe(false);
+  });
+
+  it('external access of every parameter and local tag (MultiCapa has CO_RAW / PV_RAW the other way round)', () => {
+    for (const a of bytronicsMc1Project().addOnInstructions!) {
+      expect([...a.parameters, ...a.localTags].map((m) => [m.name, m.externalAccess]), a.name).toEqual(EXTERNAL_ACCESS[a.name]);
     }
   });
 });
@@ -202,6 +266,14 @@ describe('BytronicsMc_1 replica: upload', () => {
     });
     expect(up.programs[0].routines[0]).toEqual({ name: 'MainRoutine', type: 'RLL', rungs: BYTRONICS_MC1_RUNGS.map((text) => ({ text })) });
     expect(up.addOnInstructions!.map((a) => a.name)).toEqual(['DT1', 'FirstOrder', 'MultiCapa']);
+  });
+
+  it('the upload keeps the tag order, the AOI local order and external access', () => {
+    const up = downloaded().upload()!;
+    expect(up.tags!.map((t) => t.name)).toEqual(ARCHIVE_TAG_ORDER);
+    for (const a of up.addOnInstructions!) {
+      expect([...a.parameters, ...a.localTags].map((m) => [m.name, m.externalAccess]), a.name).toEqual(EXTERNAL_ACCESS[a.name]);
+    }
   });
 
   it('after running, only tag values differ', () => {

@@ -83,6 +83,20 @@ describe('world', () => {
       expect(m.state.chainTravel).toBeGreaterThan(0);
       expect(m.state.beltTravel).toBeGreaterThan(0);
     });
+
+    it('ignores a working copy with a broken shape and still starts on the default project', () => {
+      const bad = bytronicsMc1Project() as unknown as Record<string, unknown>;
+      bad.controller = { name: 'Template', catalog: 42 };
+      bad.modules = [{ slot: 1 }, null];
+      stubStorage({ 'logixsim.bay.bay2': JSON.stringify(bad), 'logixsim.bay.bay3': '{"not":"a project"}' });
+      const w = new World({ restore: true });
+      for (const id of ['bay2', 'bay3']) {
+        const b = w.bay(id)!;
+        expect(b.controller.mode).toBe('RUN');
+        expect(b.dirty).toBe(false);
+      }
+      expect(w.bay('bay2')!.project.controller.catalog).toBe(COMPACT_EMBEDDED_CONTROLLER);
+    });
   });
 
   it('every layout kind is registered and bays face the aisle', () => {

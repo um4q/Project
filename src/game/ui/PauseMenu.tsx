@@ -10,7 +10,8 @@ import { useGame, type Quality } from '../store';
 import { closestBayId } from '../lab/Player';
 import { defaultPreset } from '../../sim/presets';
 import { baySaves } from '../../sim/saves';
-import { baySaveState, reloadDefaultInBay, saveAllBays, saveLabel } from '../workstation/saveActions';
+import { baySaveState, reloadDefaultInBay, saveAllBays, saveAllMessage, saveLabel } from '../workstation/saveActions';
+import { hardwareChip } from '../workstation/hardware';
 import './hud.css';
 
 type Page = 'main' | 'settings' | 'help';
@@ -62,18 +63,12 @@ export function PauseMenu() {
 
   const bay = world.bay(bayId);
   const saveState = bay ? baySaveState(bay) : null;
+  /** The bay's editor project was made for another controller / rack (it cannot be downloaded there) */
+  const hwChip = bay ? hardwareChip(bay.project, bay.rack) : null;
   const defaultName = bay ? defaultPreset(bay.def).name : '';
   const saveAll = () => {
-    const r = saveAllBays(world.bays);
-    const parts = [`Saved the PLC projects of all ${world.bays.length} bays`];
-    if (r.updated.length) parts.push(`updated save files ${r.updated.join(', ')}`);
-    if (r.workingCopyOnly.length)
-      parts.push(`${r.workingCopyOnly.join(', ')}: changes to a built-in or Untitled project are kept in this browser only - use Save As in the workstation to make a save file`);
-    // a saved project that does not verify cannot be downloaded when the page loads again
-    if (r.broken.length)
-      parts.push(`${r.broken.join(', ')}: verify errors - until they are fixed, a page reload starts ${r.broken.length > 1 ? 'those bays' : 'that bay'} with the default project`);
-    parts.push(...r.errors);
-    setToast({ text: parts.join('. '), bad: r.broken.length > 0 || r.errors.length > 0 });
+    const m = saveAllMessage(saveAllBays(world.bays), world.bays.length);
+    setToast({ text: m.text, bad: m.bad });
   };
   const resetMachine = () => {
     if (!bay) return;
@@ -89,7 +84,12 @@ export function PauseMenu() {
     setConfirmReload(null);
     const name = defaultPreset(bay.def).name;
     const res = reloadDefaultInBay(bay, baySaves(bay));
-    setToast(res.ok ? { text: `${bay.title}: ${name} downloaded, controller in Run` } : { text: `${bay.title}: ${name} download failed (${res.errors.length} errors)`, bad: true });
+    const note = res.storageError ? `. ${res.storageError}` : '';
+    setToast(
+      res.ok
+        ? { text: `${bay.title}: ${name} downloaded, controller in Run${note}`, bad: !!note }
+        : { text: `${bay.title}: ${name} download failed (${res.errors.length} errors)${note}`, bad: true },
+    );
   };
 
   return (
@@ -137,6 +137,12 @@ export function PauseMenu() {
                 <div className="ls-pause-save" data-testid="pause-savefile">
                   Save file: <b>{saveState.label}</b>
                   {saveState.modified && <span className="ls-pause-mod">{saveState.save ? ' - unsaved changes' : ' - not saved'}</span>}
+                  {hwChip && (
+                    <span className="ls-pause-mod" title={hwChip.title} data-testid="pause-hw-mismatch">
+                      {' '}
+                      - {hwChip.text.replace(/^Hardware mismatch: /, 'hardware mismatch, ')}
+                    </span>
+                  )}
                 </div>
               )}
               <div className="ls-row">

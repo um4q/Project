@@ -14,18 +14,22 @@
  *    instructions under internal mnemonics; they are written with the names the
  *    ladder editor displays: MOVE -> MOV, LE -> LEQ, GE -> GEQ, NE -> NEQ, EQ -> EQU.
  *  - All 64 controller tags with their stored values (template tags AI0..AO1,
- *    DI0..DI15, DO0..DO15 included). No rung comments or tag descriptions exist in
- *    the original, and the two modules have no descriptions.
+ *    DI0..DI15, DO0..DO15 included), in the order of the archive's live tag list,
+ *    which is sorted as text (DI0, DI1, DI10..DI15, DI2..DI9). No rung comments or
+ *    tag descriptions exist in the original, and the two modules have no descriptions.
  *  - Three Add-On Instructions carried over from the template the project was
  *    started from (function block process models; not called by MainRoutine).
  *    The only user description in the archive (Comments.Dat) is DT1's; FirstOrder
  *    and MultiCapa have none. CO_RAW and PV_RAW carry the same Required / Visible
- *    flags in all three.
+ *    flags in all three. External access is as stored: EnableIn / EnableOut Read
+ *    Only, CO_RAW Read/Write and PV_RAW Read Only in DT1 and FirstOrder, the
+ *    reverse in MultiCapa, and None for every local tag. Local tags are in record
+ *    (creation) order.
  *
  * The scratch extraction (offsets, record ids, raw rung text) is documented in
  * docs/bytronicsMc1-import.md.
  */
-import type { ProjectDef, TagDef } from '../../plc';
+import type { AOIExternalAccess, AOILocalTagDef, AOIParameterDef, ProjectDef, TagDef } from '../../plc';
 
 /** Embedded I/O catalog numbers used by the replica rack (see src/plc/engine/io.ts). */
 export const EMBEDDED_DIO = 'LX-E16DIO';
@@ -69,6 +73,13 @@ export const BYTRONICS_MC1_IO: readonly { tag: string; alias: string }[] = [
   { tag: 'BELT_CONVEYOR', alias: 'Local:1:O.Data.4' },
 ];
 
+/**
+ * Point numbers of the template tags DI0..DI15 / DO0..DO15 in the archive's tag
+ * list, which is sorted as text: DI0, DI1, DI10..DI15, DI2..DI9.
+ */
+const POINT_ORDER: readonly number[] = [0, 1, 10, 11, 12, 13, 14, 15, 2, 3, 4, 5, 6, 7, 8, 9];
+
+/** Controller tags in the order of the archive's live tag list (text order, module tags left out). */
 function controllerTags(): TagDef[] {
   const alias = new Map(BYTRONICS_MC1_IO.map((p) => [p.tag, p.alias]));
   const io = (name: string): TagDef => ({ name, dataType: 'BOOL', alias: alias.get(name) });
@@ -92,9 +103,9 @@ function controllerTags(): TagDef[] {
     { name: 'CNTRL', dataType: 'CONTROL', value: { LEN: 10, POS: 0 } },
     { name: 'Delay', dataType: 'TIMER', value: { PRE: 2000, ACC: 0 } },
   ];
-  for (let i = 0; i < 16; i++) tags.push(bool(`DI${i}`));
+  for (const i of POINT_ORDER) tags.push(bool(`DI${i}`));
   tags.push({ name: 'Dispensing', dataType: 'TIMER', value: { PRE: 500, ACC: 0 } });
-  for (let i = 0; i < 16; i++) tags.push(bool(`DO${i}`));
+  for (const i of POINT_ORDER) tags.push(bool(`DO${i}`));
   tags.push(
     { name: 'IN_VALUE', dataType: 'DINT' },
     { name: 'OUT_VALUE', dataType: 'DINT' },
@@ -118,12 +129,23 @@ function controllerTags(): TagDef[] {
 /** DT1's description, the one user description in the archive's Comments.Dat. */
 export const DT1_DESCRIPTION = 'NEED TO RUN IN A PERIODIC TASK OR CONTINUOUS TASK EXECUTING AROUND 100ms';
 
-const AOI_PARAMS = [
-  { name: 'EnableIn', dataType: 'BOOL', usage: 'Input' as const, description: 'Enable Input - System Defined Parameter' },
-  { name: 'EnableOut', dataType: 'BOOL', usage: 'Output' as const, description: 'Enable Output - System Defined Parameter' },
-  { name: 'CO_RAW', dataType: 'INT', usage: 'Input' as const, required: true, visible: true },
-  { name: 'PV_RAW', dataType: 'INT', usage: 'Output' as const, required: true, visible: true },
-];
+/**
+ * The four parameters every AOI in the archive has. CO_RAW and PV_RAW are both
+ * required and visible; their external access differs per AOI (MultiCapa has
+ * it the other way round), so it is passed in. EnableIn / EnableOut are Read Only.
+ */
+function aoiParams(coRaw: AOIExternalAccess, pvRaw: AOIExternalAccess): AOIParameterDef[] {
+  return [
+    { name: 'EnableIn', dataType: 'BOOL', usage: 'Input', externalAccess: 'Read Only', description: 'Enable Input - System Defined Parameter' },
+    { name: 'EnableOut', dataType: 'BOOL', usage: 'Output', externalAccess: 'Read Only', description: 'Enable Output - System Defined Parameter' },
+    { name: 'CO_RAW', dataType: 'INT', usage: 'Input', required: true, visible: true, externalAccess: coRaw },
+    { name: 'PV_RAW', dataType: 'INT', usage: 'Output', required: true, visible: true, externalAccess: pvRaw },
+  ];
+}
+
+/** A local tag. All locals in the archive have external access None. */
+const local = (name: string, dataType: string, dims?: number[]): AOILocalTagDef =>
+  dims ? { name, dataType, dims, externalAccess: 'None' } : { name, dataType, externalAccess: 'None' };
 
 /** The complete original project. */
 export function bytronicsMc1Project(): ProjectDef {
@@ -150,13 +172,8 @@ export function bytronicsMc1Project(): ProjectDef {
       {
         name: 'DT1',
         description: DT1_DESCRIPTION,
-        parameters: AOI_PARAMS.map((p) => ({ ...p })),
-        localTags: [
-          { name: 'DT_Array', dataType: 'REAL', dims: [1000] },
-          { name: 'DEDT_01', dataType: 'DEADTIME' },
-          { name: 'SCL_01', dataType: 'SCALE' },
-          { name: 'SCL_02', dataType: 'SCALE' },
-        ],
+        parameters: aoiParams('Read/Write', 'Read Only'),
+        localTags: [local('DT_Array', 'REAL', [1000]), local('DEDT_01', 'DEADTIME'), local('SCL_01', 'SCALE'), local('SCL_02', 'SCALE')],
         routines: [
           {
             name: 'Logic',
@@ -167,12 +184,8 @@ export function bytronicsMc1Project(): ProjectDef {
       },
       {
         name: 'FirstOrder',
-        parameters: AOI_PARAMS.map((p) => ({ ...p })),
-        localTags: [
-          { name: 'LDLG_01', dataType: 'LEAD_LAG' },
-          { name: 'SCL_01', dataType: 'SCALE' },
-          { name: 'SCL_02', dataType: 'SCALE' },
-        ],
+        parameters: aoiParams('Read/Write', 'Read Only'),
+        localTags: [local('LDLG_01', 'LEAD_LAG'), local('SCL_01', 'SCALE'), local('SCL_02', 'SCALE')],
         routines: [
           {
             name: 'Logic',
@@ -183,14 +196,10 @@ export function bytronicsMc1Project(): ProjectDef {
       },
       {
         name: 'MultiCapa',
-        parameters: AOI_PARAMS.map((p) => ({ ...p })),
-        localTags: [
-          { name: 'LDLG_01', dataType: 'LEAD_LAG' },
-          { name: 'LDLG_02', dataType: 'LEAD_LAG' },
-          { name: 'LDLG_03', dataType: 'LEAD_LAG' },
-          { name: 'SCL_01', dataType: 'SCALE' },
-          { name: 'SCL_02', dataType: 'SCALE' },
-        ],
+        // CO_RAW Read Only / PV_RAW Read/Write: the reverse of DT1 and FirstOrder, as stored
+        parameters: aoiParams('Read Only', 'Read/Write'),
+        // record (creation) order: LDLG_03 was created first
+        localTags: [local('LDLG_03', 'LEAD_LAG'), local('LDLG_01', 'LEAD_LAG'), local('LDLG_02', 'LEAD_LAG'), local('SCL_01', 'SCALE'), local('SCL_02', 'SCALE')],
         routines: [
           {
             name: 'Logic',

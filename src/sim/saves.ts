@@ -17,8 +17,10 @@
  * come back as `{ ok: false, error }` results, never as exceptions.
  */
 import { Controller, type ProjectDef, type VerifyError } from '../plc';
-import type { MachineDef, ProjectPreset } from './types';
+import type { MachineDef, MachineKind, ProjectPreset } from './types';
+import { MACHINES } from './machines';
 import { defaultPreset, machinePresets } from './presets';
+import { rackLayout, rackMismatches } from './rack';
 
 // ---------------------------------------------------------------------------- storage
 
@@ -138,29 +140,94 @@ export type ParsedProjectFile =
   | { ok: true; kind: 'project'; project: ProjectDef }
   | { ok: false; error: string };
 
+/** undefined or a string (an optional text field). */
+const optText = (v: unknown) => v === undefined || typeof v === 'string';
+/** undefined or an array of numbers (array dimensions). */
+const optDims = (v: unknown) => v === undefined || (Array.isArray(v) && v.every((n) => typeof n === 'number'));
+/** `'<name>'` of an entry, for messages ('' when it has no text name). */
+const quoted = (v: unknown) => (isObj(v) && typeof v.name === 'string' && v.name ? ` '${v.name}'` : '');
+
+/** Why a tag entry (controller or program scope) is malformed, or null. */
+function tagShapeError(t: unknown, where: string): string | null {
+  if (!isObj(t) || typeof t.name !== 'string') return `A tag in ${where} is malformed`;
+  if (typeof t.dataType !== 'string') return `Tag '${t.name}' in ${where} has no data type`;
+  if (!optText(t.alias) || !optText(t.description) || !optDims(t.dims)) return `Tag '${t.name}' in ${where} is malformed`;
+  return null;
+}
+
+function tagListError(tags: unknown, where: string): string | null {
+  if (tags === undefined) return null;
+  if (!Array.isArray(tags)) return `The tag list of ${where} is malformed`;
+  for (const t of tags) {
+    const e = tagShapeError(t, where);
+    if (e) return e;
+  }
+  return null;
+}
+
 /**
- * Shape check of a project read from JSON (not a verify): controller, tasks,
- * programs and routines are present. Returns an error message or null.
+ * Shape check of a project read from JSON (not a verify): the controller,
+ * tasks, programs, routines, rungs, tags, data types, modules and Add-On
+ * Instructions are there, and every field the controller and the workstation
+ * read as text or as a list has that type (a number where a catalog number or
+ * a tag name belongs would crash them). Whether the values make sense is the
+ * verify's job. Returns an error message or null.
  */
 export function validateProjectShape(obj: unknown): string | null {
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return 'The file is not a LogixSim project (not a JSON object)';
+  if (!isObj(obj)) return 'The file is not a LogixSim project (not a JSON object)';
   const o = obj as Partial<ProjectDef>;
-  if (!o.controller || typeof o.controller !== 'object' || typeof o.controller.name !== 'string') return 'The file has no controller';
+  const ctrl: unknown = o.controller;
+  if (!isObj(ctrl) || typeof ctrl.name !== 'string') return 'The file has no controller';
+  if (!optText(ctrl.catalog)) return 'The controller catalog number in the file is malformed (not text)';
+  if (!optText(ctrl.description)) return 'The controller description in the file is malformed (not text)';
   if (!Array.isArray(o.tasks)) return 'The file has no task list';
+  for (const t of o.tasks as unknown[]) {
+    if (!isObj(t) || typeof t.name !== 'string') return 'A task in the file is malformed';
+    if (!Array.isArray(t.programs) || !t.programs.every((p) => typeof p === 'string')) return `Task '${t.name}' has no list of program names`;
+  }
   if (!Array.isArray(o.programs) || !o.programs.length) return 'The file has no programs';
-  for (const prog of o.programs) {
-    if (!prog || typeof prog.name !== 'string' || !Array.isArray(prog.routines)) return 'A program in the file is malformed';
-    for (const r of prog.routines) {
-      if (!r || typeof r.name !== 'string') return `A routine in program ${prog.name} is malformed`;
-      if (r.type === 'RLL' && !Array.isArray((r as { rungs?: unknown }).rungs)) return `Routine ${r.name} has no rungs list`;
+  for (const prog of o.programs as unknown[]) {
+    if (!isObj(prog) || typeof prog.name !== 'string' || !Array.isArray(prog.routines)) return 'A program in the file is malformed';
+    if (!optText(prog.mainRoutine) || !optText(prog.faultRoutine) || !optText(prog.description)) return `Program ${prog.name} is malformed`;
+    for (const r of prog.routines as unknown[]) {
+      if (!isObj(r) || typeof r.name !== 'string' || typeof r.type !== 'string' || !optText(r.description)) return `A routine in program ${prog.name} is malformed`;
+      if (r.type === 'RLL') {
+        if (!Array.isArray(r.rungs)) return `Routine ${r.name} has no rungs list`;
+        for (let i = 0; i < r.rungs.length; i++) {
+          const g: unknown = r.rungs[i];
+          if (!isObj(g) || typeof g.text !== 'string' || !optText(g.comment)) return `Rung ${i} of routine ${r.name} is malformed`;
+        }
+      } else if (r.type === 'ST' && !optText(r.code)) return `Routine ${r.name} is malformed (its code is not text)`;
     }
+    const e = tagListError(prog.tags, `program ${prog.name}`);
+    if (e) return e;
   }
   if (o.tags !== undefined && !Array.isArray(o.tags)) return 'The controller tag list is malformed';
-  if (o.modules !== undefined && !Array.isArray(o.modules)) return 'The I/O configuration (modules) is malformed';
-  if (o.dataTypes !== undefined && !Array.isArray(o.dataTypes)) return 'The data type list is malformed';
+  const te = tagListError(o.tags, 'the controller tags');
+  if (te) return te;
+  if (o.modules !== undefined) {
+    if (!Array.isArray(o.modules)) return 'The I/O configuration (modules) is malformed';
+    for (const m of o.modules as unknown[]) {
+      if (!isObj(m) || typeof m.slot !== 'number' || typeof m.catalog !== 'string')
+        return `A module${quoted(m)} in the I/O configuration is malformed (it needs a slot number and a catalog number)`;
+      if (!optText(m.name) || !optText(m.description)) return `The module in slot ${m.slot} is malformed (its name or description is not text)`;
+      if ((m.channels !== undefined && !Array.isArray(m.channels)) || (m.outputChannels !== undefined && !Array.isArray(m.outputChannels)))
+        return `The module in slot ${m.slot} is malformed (its channel configuration is not a list)`;
+    }
+  }
+  if (o.dataTypes !== undefined) {
+    if (!Array.isArray(o.dataTypes)) return 'The data type list is malformed';
+    for (const u of o.dataTypes as unknown[]) {
+      if (!isObj(u) || typeof u.name !== 'string' || !Array.isArray(u.members) || !optText(u.description)) return `A data type${quoted(u)} in the file is malformed`;
+      for (const mb of u.members as unknown[])
+        if (!isObj(mb) || typeof mb.name !== 'string' || typeof mb.dataType !== 'string' || !optText(mb.description) || !optDims(mb.dims))
+          return `A member${quoted(mb)} of data type '${u.name}' is malformed`;
+    }
+  }
+  if (!optText(o.faultHandler)) return 'The controller fault handler in the file is malformed (not text)';
   if (o.addOnInstructions !== undefined) {
     if (!Array.isArray(o.addOnInstructions)) return 'The Add-On Instruction list is malformed';
-    for (const a of o.addOnInstructions) if (!a || typeof a.name !== 'string') return 'An Add-On Instruction in the file is malformed';
+    for (const a of o.addOnInstructions as unknown[]) if (!isObj(a) || typeof a.name !== 'string') return 'An Add-On Instruction in the file is malformed';
   }
   return null;
 }
@@ -549,6 +616,15 @@ export class SaveStore {
     return !cur || !projectsEqual(project, cur);
   }
 
+  /**
+   * The stored project of a save without copying it (cached), e.g. to check
+   * whether it fits a bay's rack in the Open dialog. Shared: callers must not
+   * mutate it (get() returns a private copy).
+   */
+  storedProject(id: string): Readonly<ProjectDef> | undefined {
+    return this.projectFor(id);
+  }
+
   private projectCache = new Map<string, { key: string | null; project: ProjectDef }>();
   /** The stored project of a save (shared, read-only use). */
   private projectFor(id: string): ProjectDef | undefined {
@@ -664,11 +740,21 @@ export class SaveStore {
     return { ok: true, json: JSON.stringify(doc, null, 2), fileName: saveFileName(n) };
   }
 
-  /** Notes about a parsed project file for this bay, e.g. a save file made for another machine. */
+  /**
+   * Notes about a parsed project file for this bay, e.g. a save file made for
+   * another machine (named by its title). When the project does not fit this
+   * bay's controller and rack, the caller's hardware note says so; otherwise
+   * the note warns that the I/O may still differ.
+   */
   fileWarnings(parsed: ParsedProjectFile): string[] {
     const warnings: string[] = [];
-    if (parsed.ok && parsed.kind === 'save' && parsed.machine && parsed.machine !== this.def.kind)
-      warnings.push(`The file was saved for another machine ('${parsed.machine}'); this bay runs the ${this.def.title}. Its I/O may not match.`);
+    if (parsed.ok && parsed.kind === 'save' && parsed.machine && parsed.machine !== this.def.kind) {
+      const other = Object.prototype.hasOwnProperty.call(MACHINES, parsed.machine) ? MACHINES[parsed.machine as MachineKind] : undefined;
+      const fits = rackMismatches(parsed.project, rackLayout(this.def)).length === 0;
+      warnings.push(
+        `The file was saved for another machine, ${other ? `the ${other.title}` : `'${parsed.machine}'`}; this bay runs the ${this.def.title}.${fits ? ' Its I/O may not match.' : ''}`,
+      );
+    }
     return warnings;
   }
 

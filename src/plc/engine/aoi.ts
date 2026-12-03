@@ -6,7 +6,7 @@
 import { MAX_ARRAY_DIMS, type TypeRegistry } from '../core/datatypes';
 import { validateName } from '../core/names';
 import { getInstruction } from '../ladder/instructions/registry';
-import type { AOIDef, ProjectDef } from './project';
+import { AOI_EXTERNAL_ACCESS, type AOIDef, type ProjectDef } from './project';
 import type { VerifyError } from './routines';
 
 /**
@@ -19,6 +19,8 @@ export const AOI_BLOCK_TYPES: readonly string[] = ['DEADTIME', 'SCALE', 'LEAD_LA
 const BLOCK_TYPES = new Set(AOI_BLOCK_TYPES.map((t) => t.toLowerCase()));
 const USAGES = new Set(['Input', 'Output', 'InOut']);
 const ROUTINE_TYPES = new Set(['FBD', 'RLL', 'ST']);
+const EXTERNAL_ACCESS = new Set<unknown>(AOI_EXTERNAL_ACCESS);
+const EXTERNAL_ACCESS_LIST = AOI_EXTERNAL_ACCESS.map((x) => `'${x}'`).join(', ');
 
 /** The verify message for any attempt to run an AOI. */
 export function aoiNotExecutableMessage(name: string): string {
@@ -83,6 +85,10 @@ export function verifyAddOnInstructions(def: ProjectDef, types: TypeRegistry): V
       members.add(k);
       return n;
     };
+    const checkAccess = (what: string, mname: string, access: unknown): void => {
+      if (access !== undefined && !EXTERNAL_ACCESS.has(access))
+        err(`${label}: ${what} '${mname}' has invalid external access '${String(access)}' (${EXTERNAL_ACCESS_LIST})`);
+    };
     /** Returns the AOI key when the type is another AOI. */
     const checkType = (what: string, mname: string, dataType: unknown): string | null => {
       if (typeof dataType !== 'string' || !dataType) {
@@ -106,6 +112,7 @@ export function verifyAddOnInstructions(def: ProjectDef, types: TypeRegistry): V
       const pn = member('parameter', p?.name);
       if (!USAGES.has(p?.usage as string)) err(`${label}: parameter '${pn}' has invalid usage '${p?.usage}' (Input, Output or InOut)`);
       checkType('parameter', pn, p?.dataType);
+      checkAccess('parameter', pn, p?.externalAccess);
     }
     if (!Array.isArray(a.localTags)) err(`${label}: localTags must be a list`);
     const uses: { local: string; type: string }[] = [];
@@ -113,6 +120,7 @@ export function verifyAddOnInstructions(def: ProjectDef, types: TypeRegistry): V
       const ln = member('local tag', l?.name);
       const sub = checkType('local tag', ln, l?.dataType);
       if (sub && sub !== key) uses.push({ local: ln, type: sub });
+      checkAccess('local tag', ln, l?.externalAccess);
       const d = l?.dims;
       if (d !== undefined && (!Array.isArray(d) || d.length < 1 || d.length > MAX_ARRAY_DIMS || d.some((n) => !Number.isInteger(n) || n < 1)))
         err(`${label}: local tag '${ln}' has invalid array dimensions (1 to ${MAX_ARRAY_DIMS} positive integers)`);

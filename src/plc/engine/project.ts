@@ -113,12 +113,19 @@ export function controllerCatalogEntry(catalog: string | undefined): ControllerC
 
 export type AOIParameterUsage = 'Input' | 'Output' | 'InOut';
 
+/** External access of an AOI parameter or local tag (how HMIs and other clients may reach it). */
+export type AOIExternalAccess = 'Read/Write' | 'Read Only' | 'None';
+
+/** Valid AOIExternalAccess values, in display order. */
+export const AOI_EXTERNAL_ACCESS: readonly AOIExternalAccess[] = ['Read/Write', 'Read Only', 'None'];
+
 export interface AOIParameterDef {
   name: string;
   dataType: string;
   usage: AOIParameterUsage;
   required?: boolean;
   visible?: boolean;
+  externalAccess?: AOIExternalAccess;
   description?: string;
 }
 
@@ -126,6 +133,7 @@ export interface AOILocalTagDef {
   name: string;
   dataType: string;
   dims?: number[];
+  externalAccess?: AOIExternalAccess;
   description?: string;
 }
 

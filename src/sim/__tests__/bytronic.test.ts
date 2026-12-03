@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { Bay, PHYSICS_STEP_MS } from '../bay';
 import { World } from '../world';
 import { ioTags, starterProject } from '../rack';
-import { bytronicDef, BytronicMachine, BYT, BYT_IN, BYT_OUT, REJECT_STROKE_S, STROKE_S } from '../machines/bytronic';
+import { bytronicDef, BytronicMachine, BYT, BYT_IN, BYT_OUT, flightDogs, flightOffset, REJECT_STROKE_S, STROKE_S } from '../machines/bytronic';
 import { BYTRONICS_MC1_IO } from '../projects/bytronicsMc1';
 import type { FieldIO } from '../types';
 
@@ -155,6 +155,41 @@ describe('Bytronic machine: physics', () => {
     expect(m.state.chainTravel).toBe(at);
     expect(m.state.chain.map((p) => p.s)).toEqual(positions);
     expect(m.state.flightPhase).toBe(phase);
+  });
+
+  it('chain flights: the whole top run has its dogs at the pitch before the chain first moves; the first flight still reaches the magazine about 0.45 s after the start', () => {
+    const { m, io } = rig();
+    const chainLen = BYT.chain.x1 - BYT.chain.x0;
+    const full = Math.floor((chainLen + 0.01) / BYT.flightPitch);
+    const check = () => {
+      expect(m.state.flightPhase).toBeGreaterThanOrEqual(0);
+      expect(m.state.flightPhase).toBeLessThan(BYT.flightPitch);
+      const dogs = flightDogs(m.state.flightPhase);
+      expect(dogs[0]).toBe(m.state.flightPhase);
+      expect(dogs.length).toBeGreaterThanOrEqual(full);
+      for (let i = 1; i < dogs.length; i++) expect(dogs[i] - dogs[i - 1]).toBeCloseTo(BYT.flightPitch, 9);
+      expect(dogs[dogs.length - 1]).toBeLessThanOrEqual(chainLen + 0.01);
+      expect(dogs[dogs.length - 1] + BYT.flightPitch).toBeGreaterThan(chainLen + 0.01);
+    };
+    check();
+    const idle = flightDogs(m.state.flightPhase).length;
+    expect(idle).toBe(7);
+    m.emptyMagazine();
+    m.loadMagazine(['peg']);
+    io.out[BYT_OUT.chain] = true;
+    const t = runUntil(m, io, () => m.stats.pegsEmitted === 1, 2, check);
+    expect(t).toBeGreaterThan(0.4);
+    expect(t).toBeLessThan(0.5);
+    // the part rides in front of a dog
+    const p = m.state.chain[0];
+    expect(flightDogs(m.state.flightPhase).some((d) => Math.abs(p.s - flightOffset('peg') - d) < 1e-9)).toBe(true);
+    run(m, io, 10, check);
+    // a phase out of range still gives the dogs from the upstream end of the top run
+    for (const phase of [m.state.flightPhase + 5 * BYT.flightPitch, m.state.flightPhase - BYT.flightPitch]) {
+      const dogs = flightDogs(phase);
+      expect(dogs).toHaveLength(flightDogs(m.state.flightPhase).length);
+      expect(dogs[0]).toBeCloseTo(m.state.flightPhase, 9);
+    }
   });
 
   it('chain flights: at most one part per flight dog, parts 3.6 s apart (flights may go by empty)', () => {
