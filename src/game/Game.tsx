@@ -1,0 +1,43 @@
+/**
+ * Game root: the 3D lab canvas, the simulation loop, the HUD and the 2D overlays.
+ */
+import { Canvas, useFrame } from '@react-three/fiber';
+import { world } from './worldInstance';
+import { useGame } from './store';
+import { Lab } from './lab/Lab';
+import { Player } from './lab/Player';
+import { Hud } from './ui/Hud';
+import { PauseMenu } from './ui/PauseMenu';
+import { Workstation } from './workstation/Workstation';
+import { Tablet } from './workstation/Tablet';
+
+/** Steps the plant in fixed 5 ms ticks from the render loop; rendering only reads state. */
+function SimLoop() {
+  useFrame((_, dt) => world.update(dt));
+  return null;
+}
+
+export function Game() {
+  const overlay = useGame((s) => s.overlay);
+  const fov = useGame((s) => s.settings.fov);
+  const quality = useGame((s) => s.settings.quality);
+  return (
+    <div className="game">
+      <Canvas
+        className="game-canvas"
+        shadows={quality !== 'low'}
+        dpr={quality === 'high' ? [1, 2] : 1}
+        camera={{ fov, near: 0.05, far: 200, position: [20, 1.65, 0] }}
+        gl={{ antialias: quality !== 'low' }}
+      >
+        <SimLoop />
+        <Lab />
+        <Player />
+      </Canvas>
+      <Hud />
+      {overlay === 'workstation' && <Workstation />}
+      {overlay === 'tablet' && <Tablet />}
+      {overlay === 'pause' && <PauseMenu />}
+    </div>
+  );
+}
