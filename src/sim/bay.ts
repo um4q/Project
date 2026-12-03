@@ -5,6 +5,7 @@
 import { Controller, scaleToEngineering, type DownloadResult, type ProjectDef } from '../plc';
 import type { FieldIO, Machine, MachineDef } from './types';
 import { SLOT, sampleProject, starterProject } from './rack';
+import { defaultPreset, findPreset } from './presets';
 
 /** Fixed physics step in ms. */
 export const PHYSICS_STEP_MS = 5;
@@ -46,7 +47,7 @@ export class Bay {
         return cfg ? scaleToEngineering(cfg, io.getAnalogOutput(SLOT.AO, ch)).value : 0;
       },
     };
-    this.project = sampleProject(def);
+    this.project = defaultPreset(def).project();
   }
 
   get title(): string {
@@ -74,6 +75,19 @@ export class Bay {
   loadSample(run = true): DownloadResult {
     this.project = sampleProject(this.def);
     return this.download(this.project, run);
+  }
+
+  /** Replace the editor project with a built-in project (see MachineDef.presets) and download it. */
+  loadPreset(id: string, run = true): DownloadResult {
+    const preset = findPreset(this.def, id);
+    if (!preset) return { ok: false, errors: [{ severity: 'error', message: `No built-in project '${id}' for ${this.def.title}` }], warnings: [] };
+    this.project = preset.project();
+    return this.download(this.project, run);
+  }
+
+  /** Load the machine's default built-in project (what the bay starts with) and download it. */
+  loadDefault(run = true): DownloadResult {
+    return this.loadPreset(defaultPreset(this.def).id, run);
   }
 
   /** Replace the editor project with the rack + I/O tags only (empty MainRoutine). */

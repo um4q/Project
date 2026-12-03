@@ -49,13 +49,13 @@ export class World {
       if (opts.restore && bay.restore()) {
         const res = bay.download(bay.project, true);
         if (!res.ok) {
-          // keep the saved work in the editor (not downloaded) and run the sample meanwhile
+          // keep the saved work in the editor (not downloaded) and run the default project meanwhile
           const saved = bay.project;
-          bay.loadSample(true);
+          bay.loadDefault(true);
           bay.project = saved;
           bay.dirty = true;
         }
-      } else bay.loadSample(true);
+      } else bay.loadDefault(true);
     }
   }
 

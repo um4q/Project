@@ -119,6 +119,25 @@ export interface MachineDef {
   /** Create a fresh machine. `seed` makes any randomness reproducible. */
   create(seed?: number): Machine;
   sample: SampleProgram;
+  /**
+   * Built-in projects that ship with the machine (read-only save files in the
+   * Open dialog). The one marked `default` is loaded and run when the bay starts.
+   * Without presets the bay offers its sample program as the only built-in.
+   */
+  presets?: ProjectPreset[];
+}
+
+/** A built-in project (read-only save file) that ships with a machine. */
+export interface ProjectPreset {
+  /** Stable id, also the built-in save file id */
+  id: string;
+  /** Save file name shown in the Open dialog, e.g. 'BytronicsMc_1' */
+  name: string;
+  description: string;
+  /** A fresh copy of the project */
+  project(): ProjectDef;
+  /** Loaded and run when the bay starts (at most one per machine) */
+  default?: boolean;
 }
 
 export type { ProjectDef };
