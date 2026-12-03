@@ -57,6 +57,7 @@ export function Tablet() {
   const stats = Object.entries(bay.machine.stats ?? {});
   const alarms = bay.machine.alarms ?? [];
   const fault = c.majorFault;
+  const hasAnalog = (def.io.analogIn?.length ?? 0) + (def.io.analogOut?.length ?? 0) > 0;
 
   return (
     <div className="tb-back" onMouseDown={(e) => e.target === e.currentTarget && close()}>
@@ -172,7 +173,7 @@ export function Tablet() {
                 <table className="ws-table tb-io">
                   <thead>
                     <tr>
-                      <th style={{ width: 34 }} />
+                      <th style={{ width: hasAnalog ? 60 : 34 }} />
                       <th style={{ width: 118 }}>Address</th>
                       <th style={{ width: 150 }}>Tag</th>
                       <th>Description</th>

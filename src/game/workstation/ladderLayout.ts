@@ -183,7 +183,7 @@ function measureInstr(el: LadderInstr, describe: Describe): InstrMeasure {
     for (const r of box.rows) {
       const opW = Math.min(textW(r.text), L.boxMaxW - 40);
       content = Math.max(content, textW(r.label, L.descCharW) + 14 + opW);
-      rowsH += L.operandLineH + (r.live ? L.valueLineH : 0);
+      rowsH += L.operandLineH + (r.live && !r.inPlace ? L.valueLineH : 0);
     }
     const bitsW = box.bits.length ? L.bitsColW : 0;
     const boxW = Math.max(L.boxMinW, Math.min(L.boxMaxW, Math.ceil(content + 12 + bitsW)));

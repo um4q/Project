@@ -104,6 +104,11 @@ export interface BoxRow {
   text: string;
   /** Tag path whose live value is shown under the operand */
   live?: string;
+  /**
+   * The live value replaces the operand text online (timer/counter Preset and
+   * Accum, file Length and Position: immediates copied into the structure).
+   */
+  inPlace?: boolean;
 }
 
 export interface BoxBit {
@@ -165,8 +170,10 @@ export function boxInfo(instr: LadderInstr): BoxInfo {
     const row: BoxRow = { label: spec?.name ?? `Operand ${i}`, text };
     if (!spec) return row;
     if ((spec.kind === 'source' || spec.kind === 'dest' || spec.kind === 'bit' || spec.kind === 'array') && isTagOperand(text)) row.live = text;
-    else if (spec.kind === 'immediate' && structText && IMMEDIATE_MEMBER[spec.name.toLowerCase()])
+    else if (spec.kind === 'immediate' && structText && IMMEDIATE_MEMBER[spec.name.toLowerCase()]) {
       row.live = `${structText}.${IMMEDIATE_MEMBER[spec.name.toLowerCase()]}`;
+      row.inPlace = true;
+    }
     return row;
   });
   const bits = structText ? (STATUS_BITS[m] ?? []).map((b) => ({ name: b, path: `${structText}.${b}` })) : [];

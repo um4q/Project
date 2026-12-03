@@ -88,8 +88,8 @@ describe('boxInfo', () => {
     expect(b.title).toBe('Timer On Delay');
     expect(b.rows).toEqual([
       { label: 'Timer', text: 'Sort_Tmr' },
-      { label: 'Preset', text: '300', live: 'Sort_Tmr.PRE' },
-      { label: 'Accum', text: '0', live: 'Sort_Tmr.ACC' },
+      { label: 'Preset', text: '300', live: 'Sort_Tmr.PRE', inPlace: true },
+      { label: 'Accum', text: '0', live: 'Sort_Tmr.ACC', inPlace: true },
     ]);
     expect(b.bits.map((x) => x.name)).toEqual(['EN', 'TT', 'DN']);
     expect(b.describe).toBe('Sort_Tmr');

@@ -193,10 +193,10 @@ export function TagEditor({ api, scope }: Props) {
             <tr>
               <th style={{ width: '23%' }}>Name</th>
               <th style={{ width: '15%' }}>Alias For</th>
-              <th style={{ width: 112 }}>Data Type</th>
+              <th style={{ width: 104 }}>Data Type</th>
               <th>Description</th>
               <th style={{ width: 76 }}>Value</th>
-              <th style={{ width: 66 }} />
+              <th style={{ width: 80 }} />
             </tr>
           </thead>
           <tbody>

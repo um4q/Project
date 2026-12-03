@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Controller, ladderProject, parseRung, walkRung } from '../../../plc';
-import { evalPower, isOutputish, layoutRung, outputGroupStart, wrapText, type PlacedInstr, type RungLayout } from '../ladderLayout';
+import { evalPower, isOutputish, L, layoutRung, outputGroupStart, wrapText, type PlacedInstr, type RungLayout } from '../ladderLayout';
 
 const noDesc = () => ({});
 
@@ -136,5 +136,17 @@ describe('wrapText', () => {
     expect(wrapText('one two three four five six seven', 9, 2)).toEqual(['one two', 'three…']);
     expect(wrapText(undefined, 10)).toEqual([]);
     expect(wrapText('Supercalifragilistic', 8, 1)[0].length).toBeLessThanOrEqual(8);
+  });
+});
+
+describe('box live rows', () => {
+  it('shows timer Preset/Accum in place (no extra value line) but source/dest values below', () => {
+    const ton = lay('TON T1 5000 0 ;').items[0];
+    const mov = lay('MOV Src Dst ;').items[0];
+    expect(ton.box!.rows.filter((r) => r.inPlace).map((r) => r.label)).toEqual(['Preset', 'Accum']);
+    expect(mov.box!.rows.every((r) => r.live && !r.inPlace)).toBe(true);
+    // TON: 3 operand lines; MOV: 2 operand lines + 2 value lines
+    expect(ton.boxH!).toBeLessThan(L.boxHeader + 3 * (L.operandLineH + L.valueLineH));
+    expect(mov.boxH!).toBeGreaterThanOrEqual(L.boxHeader + 2 * (L.operandLineH + L.valueLineH));
   });
 });

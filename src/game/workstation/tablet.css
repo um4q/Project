@@ -164,7 +164,7 @@
   color: #aab5c3;
   font-size: 11px;
   line-height: 1.4;
-  max-height: 64px;
+  max-height: 112px;
   overflow: auto;
   user-select: text;
 }
@@ -255,6 +255,9 @@
 .tb-an {
   color: var(--ws-val);
   font-size: 10.5px !important;
+  font-family: var(--ws-mono);
+  text-align: right;
+  padding-right: 6px !important;
 }
 .ws-watch.compact .ws-watch-add input {
   max-width: none;

@@ -144,14 +144,26 @@ function WorkstationView({ bay }: { bay: Bay }) {
     if (!res.ok) {
       setBottomTab('errors');
       toast(`Download failed: ${res.errors[0]?.message ?? 'unknown error'}`, 'err');
-    } else toast(wasRun ? 'Download complete - controller returned to Run' : 'Download complete - controller in Program mode', 'ok');
+    } else {
+      toast(wasRun ? 'Download complete - controller returned to Run' : 'Download complete - controller in Program mode', 'ok');
+      if (wasRun) reportFaultSoon();
+    }
     bump();
+  };
+
+  /** A program that faults on its first scans: say so instead of leaving "back in Run" on screen. */
+  const reportFaultSoon = () => {
+    setTimeout(() => {
+      const f = c.majorFault;
+      if (c.mode === 'FAULTED' && f) toast(`Major fault on entering Run: ${f.message}${f.rung !== undefined ? ` (rung ${f.rung})` : ''}`, 'err');
+    }, 300);
   };
 
   const setMode = (m: 'PROGRAM' | 'RUN') => {
     const err = c.setMode(m);
     if (err) toast(err, 'err');
     else if (m === 'RUN' && bay.dirty) toast('Running the downloaded program - your edits are not downloaded yet', 'info');
+    if (!err && m === 'RUN') reportFaultSoon();
     bump();
   };
 
@@ -199,22 +211,35 @@ function WorkstationView({ bay }: { bay: Bay }) {
   };
 
   // ------------------------------------------------------------------ keys
-  const onKeyDown = (e: React.KeyboardEvent) => {
+  /** Ctrl+D download, Ctrl+Shift+R run, Ctrl+Shift+P program, Ctrl+S save. Returns true when handled. */
+  const shortcut = (e: KeyboardEvent | React.KeyboardEvent): boolean => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return false;
     const k = e.key.toLowerCase();
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && k === 'd') {
-      e.preventDefault();
-      doDownload();
-    } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && k === 'r') {
-      e.preventDefault();
-      setMode('RUN');
-    } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && k === 'p') {
-      e.preventDefault();
-      setMode('PROGRAM');
-    } else if ((e.ctrlKey || e.metaKey) && k === 's') {
-      e.preventDefault();
+    if (!e.shiftKey && k === 'd') doDownload();
+    else if (e.shiftKey && k === 'r') setMode('RUN');
+    else if (e.shiftKey && k === 'p') setMode('PROGRAM');
+    else if (!e.shiftKey && k === 's') {
       bay.save();
       toast('Project saved in this browser', 'ok');
-    } else if (e.key === 'Escape') {
+    } else return false;
+    e.preventDefault();
+    return true;
+  };
+  const shortcutRef = useRef(shortcut);
+  shortcutRef.current = shortcut;
+
+  // the same shortcuts while the focus is outside the overlay (e.g. after clicking the 3D view);
+  // keys typed inside the overlay never get here (stopped below)
+  useEffect(() => {
+    const onWinKey = (e: KeyboardEvent) => {
+      if (!e.defaultPrevented) shortcutRef.current(e);
+    };
+    window.addEventListener('keydown', onWinKey);
+    return () => window.removeEventListener('keydown', onWinKey);
+  }, []);
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!shortcut(e) && e.key === 'Escape') {
       e.preventDefault();
       if (confirm) setConfirm(null);
       else close();

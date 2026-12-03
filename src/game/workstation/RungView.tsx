@@ -132,19 +132,22 @@ function BoxEl({ it, live, err }: { it: PlacedInstr; live: RungLive | null; err?
       </text>
       {box.rows.map((r, i) => {
         const y0 = ry;
-        ry += L.operandLineH + (r.live ? L.valueLineH : 0);
+        ry += L.operandLineH + (r.live && !r.inPlace ? L.valueLineH : 0);
         const v = r.live && live ? live.read(r.live) : undefined;
+        const maxChars = Math.max(4, Math.floor((bw - 20 - bitsW - textW(r.label, L.descCharW)) / L.charW));
+        // online, Preset/Accum (Length/Position) show the live structure member in place of the immediate
+        const inPlace = r.inPlace && live && v !== undefined;
         return (
           <g key={i}>
             <text className="box-label" x={bx + 6} y={y0 + 10}>
               {r.label}
             </text>
-            <text className={`box-op${r.text === '?' ? ' missing' : ''}`} x={right} y={y0 + 10} textAnchor="end">
-              {clip(r.text, Math.max(4, Math.floor((bw - 20 - bitsW - textW(r.label, L.descCharW)) / L.charW)))}
+            <text className={inPlace ? 'box-val' : `box-op${r.text === '?' ? ' missing' : ''}`} x={right} y={y0 + 10} textAnchor="end">
+              {inPlace ? formatValue(v) : clip(r.text, maxChars)}
             </text>
-            {r.live && (
+            {r.live && !r.inPlace && live && (
               <text className="box-val" x={right} y={y0 + 10 + L.valueLineH} textAnchor="end">
-                {live ? formatValue(v) : '??'}
+                {clip(formatValue(v), maxChars + 4)}
               </text>
             )}
           </g>

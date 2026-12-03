@@ -324,7 +324,7 @@
 }
 .ws-toast {
   position: absolute;
-  top: 74px;
+  bottom: 30px;
   right: 12px;
   z-index: 8;
   padding: 6px 12px;
@@ -353,7 +353,7 @@
 @keyframes ws-fade {
   from {
     opacity: 0;
-    transform: translateY(-3px);
+    transform: translateY(3px);
   }
 }
 .ws-fault {
@@ -1224,7 +1224,7 @@
 /* ------------------------------------------------------------------ bottom pane */
 .ws-bottom {
   flex: none;
-  height: 168px;
+  height: clamp(112px, 17vh, 230px);
   display: flex;
   flex-direction: column;
   border-top: 1px solid #000;
@@ -1333,6 +1333,10 @@
   display: flex;
   gap: 4px;
   padding: 4px 6px;
+  position: sticky;
+  bottom: 0;
+  background: var(--ws-bg2);
+  border-top: 1px solid #2b313a;
 }
 .ws-watch-add input {
   flex: 1;

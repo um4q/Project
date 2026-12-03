@@ -48,7 +48,7 @@ export function WatchList({ bay, toast, compact }: Props) {
           <tr>
             <th>Tag</th>
             <th style={{ width: compact ? 70 : 90 }}>Value</th>
-            {!compact && <th style={{ width: 214 }}>Force</th>}
+            {!compact && <th style={{ width: 236 }}>Force</th>}
             <th style={{ width: 28 }} />
           </tr>
         </thead>
@@ -99,8 +99,8 @@ export function WatchList({ bay, toast, compact }: Props) {
                       }}
                     />
                   ) : (
-                    <span className="ws-num" onClick={() => setEdit({ path: p, text: formatValue(v) })} title="Click to edit">
-                      {formatValue(v)}
+                    <span className="ws-num" onClick={() => setEdit({ path: p, text: formatValue(v, tag?.dataType) })} title="Click to edit">
+                      {formatValue(v, tag && !tag.dims ? tag.dataType : undefined)}
                     </span>
                   )}
                 </td>
