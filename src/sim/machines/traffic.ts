@@ -11,9 +11,10 @@
  * Drivers stop at the stop line on red, on amber when they can still stop
  * comfortably, and on a dark signal (no aspect lit, e.g. the controller in
  * Program mode). Once a driver has passed the stop line, or decided to run an
- * amber, they keep going. Cars never drive into the car ahead in their lane,
- * but they trust the lights: if NS and EW are released together, cars meet in
- * the box and crash. Crashed cars are towed into the tunnel after a few seconds.
+ * amber, they keep going, and cross traffic waits for them to clear the box.
+ * Cars never drive into the car ahead in their lane or into a wreck, but they
+ * trust the lights: if NS and EW are released together, cars meet in the box
+ * and crash. Crashed cars are towed into the tunnel after a few seconds.
  *
  * Inductive loop detectors in front of the stop lines report waiting traffic
  * (inputs 0 and 1, an addition to the work-order I/O for actuated control).
@@ -68,6 +69,10 @@ export const TRAFFIC = {
   conflictDebounce: 0.03,
   /** Crashed cars are towed away after this time */
   towAfter: 6,
+  /** A cross-traffic car slower than this in the box counts as standing (drivers wait for it) */
+  yieldSpeed: 0.05,
+  /** A car standing in the box this long stops waiting for cross traffic (no gridlock) */
+  gridlockAfter: 3,
 } as const;
 
 export type SignalGroup = 'ns' | 'ew';
@@ -146,6 +151,8 @@ export interface TrafficCar {
   yaw: number;
   /** Extra yaw of a crashed car */
   spin: number;
+  /** Time spent standing in the box waiting for cross traffic (breaks a gridlock) */
+  waitT: number;
   visible: boolean;
 }
 
@@ -187,6 +194,8 @@ export class TrafficMachine extends BaseMachine {
   private alarmKey = 0;
   /** Cars per lane (indices into state.cars) */
   private readonly byLane: number[][] = LANES.map(() => []);
+  /** Distance to the nearest (not crashed) cross-traffic car the last boxObstacle() call yielded to */
+  private yieldGap = Infinity;
   /** Cars of each signal group */
   private nsCars: number[] = [];
   private ewCars: number[] = [];
@@ -243,6 +252,7 @@ export class TrafficMachine extends BaseMachine {
           z: 0,
           yaw: 0,
           spin: 0,
+          waitT: 0,
           visible: false,
         };
         this.byLane[li].push(cars.length);
@@ -284,7 +294,10 @@ export class TrafficMachine extends BaseMachine {
     S.conflict = conflict;
 
     // ---- cars, lane by lane
-    for (let li = 0; li < LANES.length; li++) this.driveLane(li, LANES[li].group === 'ns' ? S.ns : S.ew, dt);
+    for (let li = 0; li < LANES.length; li++) {
+      const ns = LANES[li].group === 'ns';
+      this.driveLane(li, ns ? S.ns : S.ew, ns ? S.ew : S.ns, dt);
+    }
 
     // ---- crossing traffic meeting in the box
     this.checkCollisions();
@@ -319,7 +332,7 @@ export class TrafficMachine extends BaseMachine {
     }
   }
 
-  private driveLane(li: number, aspect: Aspect, dt: number): void {
+  private driveLane(li: number, aspect: Aspect, cross: Aspect, dt: number): void {
     const T = TRAFFIC;
     const l = LANES[li];
     const Lt = loopLen(l);
@@ -342,6 +355,9 @@ export class TrafficMachine extends BaseMachine {
         if (d > 0 && d < ahead) ahead = d;
       }
       let dObs = ahead === Infinity ? Infinity : ahead - T.carLength - T.minGap;
+      // the junction: wrecks, standing cross traffic, cross traffic still clearing the box
+      dObs = Math.min(dObs, this.boxObstacle(c, l, Lt, aspect, cross));
+      const yielding = this.yieldGap <= dObs + 1e-9;
       // the signal: only for cars that have not passed the stop line yet
       if (aspect !== 'green' && !c.committed && c.s <= l.sStop + 1e-9) {
         const dStop = l.sStop - c.s;
@@ -361,6 +377,9 @@ export class TrafficMachine extends BaseMachine {
       }
       c.braking = c.v < before - 1e-6 || (c.v < 0.01 && vT < 0.01);
       c.s += ds;
+      // standing in the box for cross traffic; once past gridlockAfter it stays set until the car is out of the box
+      const inBox = c.s > l.sIn && c.s - T.carLength < l.sOut;
+      c.waitT = inBox && ((c.v < 0.01 && yielding) || c.waitT >= T.gridlockAfter) ? c.waitT + dt : 0;
       if (c.s >= Lt) {
         c.s -= Lt;
         c.committed = false;
@@ -373,6 +392,62 @@ export class TrafficMachine extends BaseMachine {
       }
       this.pose(c);
     }
+  }
+
+  /**
+   * Free distance (front bumper to the stop point) for car `c` because of the
+   * other cars in the box:
+   *  - a crashed car in its path stops everybody (drivers do not plough into a wreck);
+   *  - a car that has not entered the box waits for a cross-traffic car that is
+   *    standing in its path, and while it is standing or creeping itself, for any
+   *    cross-traffic car in its path (nobody pulls out into a car crossing in front);
+   *  - a car outside the box waits at the box entry while a cross-traffic car is
+   *    still clearing the junction, unless both directions have a green: cross
+   *    traffic past its stop line without a green (it ran an amber) goes first,
+   *    and a car that passed its stop line without a green does not enter a busy box.
+   *  - unless both directions have a green, a car also waits for a cross-traffic
+   *    car in its path ahead (two cars can never both be ahead of each other, and a
+   *    car that has stood in the box for `gridlockAfter` stops waiting, so the box
+   *    cannot lock up).
+   * With conflicting greens, cross traffic moving through the box is not seen by
+   * a driver at speed and a car in the box only stops for a wreck: drivers trust
+   * the lights, so conflicting greens end in a crash.
+   */
+  private boxObstacle(c: TrafficCar, l: LaneDef, Lt: number, own: Aspect, crossAspect: Aspect): number {
+    const T = TRAFFIC;
+    const clearBox = own !== 'green' || crossAspect !== 'green';
+    // without a green, cross traffic past its stop line is clearing the junction (it has priority)
+    const crossHolds = crossAspect !== 'green';
+    const hl = T.carLength / 2;
+    const hw = T.carWidth / 2;
+    const alongZ = l.dz !== 0;
+    const laneLat = alongZ ? l.x0 : l.z0;
+    const outside = c.s <= l.sIn;
+    let best = Infinity;
+    this.yieldGap = Infinity;
+    for (const b of this.state.cars) {
+      if (b === c || b.lane === c.lane || !b.visible) continue;
+      const lb = LANES[b.lane];
+      const cross = lb.group !== l.group;
+      if (outside && cross && clearBox && b.s > (crossHolds ? lb.sStop + 0.02 : lb.sIn) && b.s - T.carLength < lb.sOut) best = Math.min(best, l.sIn - c.s);
+      if (!b.crashed && !(cross && (clearBox ? outside || c.waitT < T.gridlockAfter : outside && (b.v < T.yieldSpeed || c.v < T.yieldSpeed * 3)))) continue;
+      // the other car's footprint in world axes (spun when crashed)
+      const yaw = b.yaw + b.spin;
+      const ca = Math.abs(Math.cos(yaw));
+      const sa = Math.abs(Math.sin(yaw));
+      const ex = ca * hl + sa * hw;
+      const ez = sa * hl + ca * hw;
+      const lat = alongZ ? b.x : b.z;
+      if (Math.abs(lat - laneLat) >= (alongZ ? ex : ez) + hw) continue;
+      // the part of the other car nearest along this lane, as a lane coordinate
+      const along = alongZ ? (b.z - l.z0) * l.dz : (b.x - l.x0) * l.dx;
+      const near = along - (alongZ ? ez : ex);
+      const gap = mod(near - c.s, Lt);
+      if (gap >= Lt / 2) continue;
+      best = Math.min(best, gap - T.minGap);
+      if (!b.crashed) this.yieldGap = Math.min(this.yieldGap, gap - T.minGap);
+    }
+    return best;
   }
 
   private checkCollisions(): void {
@@ -414,6 +489,7 @@ export class TrafficMachine extends BaseMachine {
     c.crashed = false;
     c.crashT = 0;
     c.spin = 0;
+    c.waitT = 0;
     c.v = 0;
     c.committed = false;
     c.counted = true;

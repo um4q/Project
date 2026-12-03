@@ -3,10 +3,11 @@
  * controller mode badge (PROG / RUN / FAULT), I/O forced warning and machine
  * alarms, the key hints and the "Click to enter the plant" splash.
  */
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { world } from '../worldInstance';
 import { useGame } from '../store';
 import { useTick } from '../useTick';
+import { statLabel, statValue } from './statLabel';
 import './hud.css';
 
 export function modeBadge(mode: string): { text: string; cls: string } {
@@ -53,13 +54,35 @@ function BayStatus({ bayId }: { bayId: string | null }) {
       ))}
       {stats.length > 0 && (
         <div className="ls-hud-stats">
-          {stats.map(([k, v]) => (
-            <span key={k}>
-              {k} <b>{Number.isInteger(v) ? v : v.toFixed(1)}</b>
-            </span>
-          ))}
+          {stats.map(([k, v]) => {
+            const l = statLabel(k);
+            return (
+              <span key={k}>
+                {l.name} <b>{statValue(v)}</b>
+                {l.unit && ` ${l.unit}`}
+              </span>
+            );
+          })}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Short message under the crosshair (e.g. why a key did nothing), shown for a few seconds. */
+function Notice() {
+  const notice = useGame((s) => s.notice);
+  const [shown, setShown] = useState<number | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    setShown(notice.id);
+    const t = setTimeout(() => setShown(null), 2600);
+    return () => clearTimeout(t);
+  }, [notice]);
+  if (!notice || shown !== notice.id) return null;
+  return (
+    <div className="ls-hud-notice" data-testid="hud-notice">
+      {notice.text}
     </div>
   );
 }
@@ -69,12 +92,19 @@ export function Hud() {
   const prompt = useGame((s) => s.prompt);
   const locked = useGame((s) => s.locked);
   const nearBay = useGame((s) => s.nearBay);
+  const orbiting = useGame((s) => s.orbiting);
   // screenshots / automation (?cam=...) skip the click-to-enter splash
   const noSplash = useMemo(() => new URLSearchParams(location.search).has('cam'), []);
   if (overlay !== 'none') return null;
   return (
     <div className="ls-hud" data-testid="hud">
-      <div className={`ls-crosshair${prompt ? ' ls-crosshair-on' : ''}`} />
+      {!orbiting && <div className={`ls-crosshair${prompt ? ' ls-crosshair-on' : ''}`} />}
+      {orbiting && (
+        <div className="ls-hud-orbit" data-testid="hud-orbit">
+          Orbit view - mouse to circle the machine, wheel to zoom, <kbd>V</kbd> to walk again
+        </div>
+      )}
+      <Notice />
       {prompt && (
         <div className="ls-hud-prompt" data-testid="hud-prompt">
           <kbd>E</kbd>
@@ -93,7 +123,7 @@ export function Hud() {
           <kbd>Tab</kbd> tablet
         </span>
         <span>
-          <kbd>V</kbd> orbit view
+          <kbd>V</kbd> {orbiting ? 'walk' : 'orbit view'}
         </span>
         <span>
           <kbd>Esc</kbd> pause

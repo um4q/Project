@@ -1,16 +1,19 @@
 /** The bay's PLC workstation: a desk with a laptop that opens the workstation overlay. */
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import type { Bay } from '../../sim/bay';
 import type { InteractTarget } from '../interaction';
 import { useGame } from '../store';
-import { Interactable } from './Interactable';
+import { Interactable, useOccluder } from './Interactable';
 import { GeoBuilder } from './geo';
 import { BAY_FURNITURE } from './layout';
 import { LAB_MAT } from './materials';
 
 const D = BAY_FURNITURE.desk;
 const LID_TILT = -0.22; // radians, lid leaning back
+/** Lid hinge (desk-local) */
+const LID_Y = D.h + 0.018;
+const LID_Z = -0.095;
 const PLANE = new THREE.PlaneGeometry(1, 1);
 const HIT = new THREE.BoxGeometry(0.5, 0.36, 0.42);
 
@@ -27,10 +30,16 @@ function deskStatic(): THREE.BufferGeometry {
     g.box(sx * (D.w / 2 - 0.05), 0.015, 0, 0.07, 0.03, D.d - 0.02, leg);
   }
   g.box(0, D.h * 0.55, -D.d / 2 + 0.06, D.w - 0.12, 0.3, 0.015, '#5b636c');
-  // laptop base (keyboard deck) and lid shell; the screen is a separate glowing plane
+  // laptop base (keyboard deck)
   g.box(0.05, D.h + 0.009, 0.03, 0.36, 0.018, 0.25, '#2b2e33');
   g.box(0.05, D.h + 0.0185, 0.05, 0.31, 0.002, 0.12, '#17191c'); // keys
   g.box(0.05, D.h + 0.0185, 0.135, 0.1, 0.001, 0.055, '#34383e'); // touchpad
+  // laptop lid shell, hinged at the back edge of the base and leaning back (the screen is a separate glowing plane)
+  const ly = 0.12;
+  const lz = -0.006;
+  const c = Math.cos(LID_TILT);
+  const sn = Math.sin(LID_TILT);
+  g.box(0.05, LID_Y + ly * c - lz * sn, LID_Z + ly * sn + lz * c, 0.36, 0.24, 0.012, '#2b2e33', 0, LID_TILT);
   // mouse, a binder and a tag-list printout
   g.box(0.36, D.h + 0.012, 0.08, 0.06, 0.024, 0.1, '#202327');
   g.box(-0.42, D.h + 0.025, -0.05, 0.24, 0.05, 0.31, '#2f5d8a');
@@ -41,15 +50,6 @@ function deskStatic(): THREE.BufferGeometry {
   return deskGeo;
 }
 
-let lidGeo: THREE.BufferGeometry | null = null;
-function lidStatic(): THREE.BufferGeometry {
-  if (lidGeo) return lidGeo;
-  const g = new GeoBuilder();
-  g.box(0, 0.12, -0.006, 0.36, 0.24, 0.012, '#2b2e33');
-  lidGeo = g.build();
-  return lidGeo;
-}
-
 export function Laptop({ bay }: { bay: Bay }) {
   const target = useMemo<InteractTarget>(
     () => ({
@@ -58,13 +58,14 @@ export function Laptop({ bay }: { bay: Bay }) {
     }),
     [bay],
   );
+  const desk = useRef<THREE.Mesh>(null);
+  useOccluder(desk);
   return (
     <group position={[D.x, 0, D.z]}>
-      <mesh geometry={deskStatic()} material={LAB_MAT.painted()} castShadow receiveShadow />
+      <mesh ref={desk} geometry={deskStatic()} material={LAB_MAT.painted()} castShadow receiveShadow />
       <Interactable target={target}>
-        {/* lid hinged at the back edge of the base */}
-        <group position={[0.05, D.h + 0.018, -0.095]} rotation-x={LID_TILT}>
-          <mesh geometry={lidStatic()} material={LAB_MAT.painted()} castShadow />
+        {/* the screen, on the lid (the lid shell is part of the desk geometry) */}
+        <group position={[0.05, LID_Y, LID_Z]} rotation-x={LID_TILT}>
           <mesh geometry={PLANE} material={LAB_MAT.laptopScreen()} position={[0, 0.125, 0.0005]} scale={[0.33, 0.205, 1]} />
         </group>
         <mesh geometry={HIT} visible={false} userData={{ hitBox: true }} position={[0.05, D.h + 0.15, 0]} />

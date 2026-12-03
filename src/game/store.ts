@@ -20,6 +20,10 @@ export interface GameState {
   prompt: string | null;
   /** True while the pointer is locked (first-person look active) */
   locked: boolean;
+  /** True while the orbit camera (V) is active */
+  orbiting: boolean;
+  /** Short HUD message (e.g. why a key did nothing); `id` changes on every message */
+  notice: { text: string; id: number } | null;
   settings: Settings;
   openWorkstation(bayId: string): void;
   openTablet(): void;
@@ -28,6 +32,9 @@ export interface GameState {
   setPrompt(p: string | null): void;
   setNearBay(id: string | null): void;
   setLocked(v: boolean): void;
+  setOrbiting(v: boolean): void;
+  /** Show a short HUD message */
+  flash(text: string): void;
   setSettings(s: Partial<Settings>): void;
 }
 
@@ -49,6 +56,8 @@ export const useGame = create<GameState>((set, get) => ({
   nearBay: null,
   prompt: null,
   locked: false,
+  orbiting: false,
+  notice: null,
   settings: loadSettings(),
   openWorkstation: (bayId) => set({ overlay: 'workstation', workstationBay: bayId, prompt: null }),
   openTablet: () => set({ overlay: 'tablet', prompt: null }),
@@ -61,6 +70,10 @@ export const useGame = create<GameState>((set, get) => ({
     if (get().nearBay !== id) set({ nearBay: id });
   },
   setLocked: (v) => set({ locked: v }),
+  setOrbiting: (v) => {
+    if (get().orbiting !== v) set({ orbiting: v });
+  },
+  flash: (text) => set({ notice: { text, id: (get().notice?.id ?? 0) + 1 } }),
   setSettings: (s) => {
     const settings = { ...get().settings, ...s };
     try {

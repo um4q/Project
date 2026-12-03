@@ -183,7 +183,20 @@ export function TagEditor({ api, scope }: Props) {
     <div className="ws-tags">
       <div className="ws-ladder-bar">
         <span className="ws-bar-title">{scope ? `Program Tags - ${scope}` : `Controller Tags - ${project.controller.name}`}</span>
-        <input className="ws-search" placeholder="Filter tags" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <input
+          className="ws-search"
+          placeholder="Filter tags"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={(e) => {
+            // Esc clears the filter first; on an empty filter it closes the workstation as usual
+            if (e.key === 'Escape' && filter) {
+              e.preventDefault();
+              e.stopPropagation();
+              setFilter('');
+            }
+          }}
+        />
         <span className="ws-flex" />
         <span className="ws-hint">{downloaded ? 'Values are live: click a BOOL to toggle, a number to edit.' : 'Download to see live values.'}</span>
       </div>

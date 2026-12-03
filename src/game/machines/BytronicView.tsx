@@ -9,8 +9,8 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Bay } from '../../sim/bay';
 import { BYT, BYT_IN, BYT_OUT, type BytronicState } from '../../sim/machines/bytronic';
-import { buildRig, CAM_AXIS, GAUGE_BEAM_Y, GAUGE_DISPLAY, NAMEPLATE, REJECT_BODY, SORT_BODY, STACK_Y } from './bytronic/rig';
-import { BEAM_MAT, LENS, MAGAZINE_MAT, MAT, beltTexture, chainTexture, nameplateTexture, textCanvas } from './bytronic/materials';
+import { buildRig, CAM_AXIS, GAUGE_BEAM_Y, GAUGE_DISPLAY, NAMEPLATE, REJECT_BODY, SIGN, SORT_BODY, STACK_Y, STATION_SIGNS } from './bytronic/rig';
+import { BEAM_MAT, LENS, MAGAZINE_MAT, MAT, beltTexture, chainTexture, nameplateTexture, stationSignTexture, textCanvas } from './bytronic/materials';
 import { BytronicLeds, BytronicParts } from './bytronic/dynamic';
 
 const CHAIN_LINK = 0.04;
@@ -52,6 +52,25 @@ export function BytronicView({ bay }: { bay: Bay }) {
     const map = nameplateTexture();
     return { map, material: new THREE.MeshStandardMaterial({ map, roughness: 0.4, metalness: 0.2 }) };
   }, []);
+  const signs = useMemo(
+    () =>
+      STATION_SIGNS.map((sg) => {
+        const map = stationSignTexture(sg.title, sg.lines, SIGN.w, SIGN.h);
+        // a little self-light keeps the print readable in the shadow of the bench top
+        const material = new THREE.MeshStandardMaterial({ map, roughness: 0.55, metalness: 0, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.3 });
+        return { x: sg.x, map, material };
+      }),
+    [],
+  );
+  useEffect(
+    () => () => {
+      for (const sg of signs) {
+        sg.map.dispose();
+        sg.material.dispose();
+      }
+    },
+    [signs],
+  );
   useEffect(
     () => () => {
       for (const m of rig.meshes) m.geometry.dispose();
@@ -213,6 +232,12 @@ export function BytronicView({ bay }: { bay: Bay }) {
       <mesh position={[NAMEPLATE.x, NAMEPLATE.y, NAMEPLATE.z]} material={plate.material}>
         <boxGeometry args={[NAMEPLATE.w, NAMEPLATE.h, 0.004]} />
       </mesh>
+      {/* station signs with their I/O on the bench front rail */}
+      {signs.map((sg) => (
+        <mesh key={sg.x} position={[sg.x, SIGN.y, SIGN.z]} material={sg.material}>
+          <boxGeometry args={[SIGN.w, SIGN.h, 0.004]} />
+        </mesh>
+      ))}
 
       <BytronicLeds bay={bay} leds={rig.leds} />
       <BytronicParts bay={bay} />

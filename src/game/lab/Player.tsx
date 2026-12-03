@@ -16,7 +16,9 @@ import { world } from '../worldInstance';
 import { useGame } from '../store';
 import type { InteractTarget } from '../interaction';
 import { pickTarget } from './Interactable';
-import { BAY_FURNITURE, BUILDING_RECT, PLAYER, bayAt, buildColliders, localToWorld, parseCam, resolveCircle, yawTo } from './layout';
+import { BAY_FURNITURE, BUILDING_RECT, CEILING, PLAYER, bayAt, buildColliders, localToWorld, parseCam, resolveCircle, yawTo } from './layout';
+import { applyStripView, clampMachineBox, frameMachine, measureLocalBox, orbitEye, workstationCover } from './framing';
+import { viewState } from './viewState';
 
 /** Last player position (read by the pause menu to pick the closest bay). */
 export const playerPose: { x: number; z: number } = { x: SPAWN.x, z: SPAWN.z };
@@ -36,8 +38,8 @@ export function closestBayId(): string | null {
   return best;
 }
 
-/** Fraction of the screen width the workstation overlay covers (left side). */
-export const WORKSTATION_COVER = 0.62;
+/** Name of the group that holds a bay's machine view (Lab.tsx); the workstation camera frames it. */
+export const machineGroupName = (bayId: string) => `machine:${bayId}`;
 const LOOK = 0.0022;
 const PITCH_LIMIT = 1.5;
 const PICK_INTERVAL = 0.05;
@@ -72,7 +74,9 @@ interface PlayerState {
   orbit: Orbit | null;
   wasActive: boolean;
   /** Pose before the workstation opened (restored when it closes) */
-  savedPose: { x: number; z: number; yaw: number; pitch: number } | null;
+  savedPose: { x: number; z: number; eye: number; yaw: number; pitch: number } | null;
+  /** fov:aspect the workstation view was framed for (re-framed when the window changes) */
+  framedFor: string;
 }
 
 const TEXT_INPUTS = new Set(['text', 'search', 'number', 'email', 'password', 'url', 'tel', '']);
@@ -103,17 +107,20 @@ function initialState(): PlayerState {
     orbit: null,
     wasActive: true,
     savedPose: null,
+    framedFor: '',
   };
 }
 
 export function Player() {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
   const st = useRef<PlayerState>(null as unknown as PlayerState);
   if (st.current === null) st.current = initialState();
   const colliders = useMemo(() => buildColliders(world.bays.map((b) => b.placement)), []);
   const raycaster = useMemo(() => new THREE.Raycaster(), []);
   const centre = useMemo(() => new THREE.Vector2(0, 0), []);
+  const reframe = useRef<((bayId: string) => void) | null>(null);
 
   useEffect(() => {
     const s = st.current;
@@ -152,35 +159,42 @@ export function Player() {
     const faceBay = (bayId: string) => {
       const bay = world.bay(bayId);
       if (!bay) return;
-      const p = bay.placement;
-      // watch from a spot behind the desk with a clear view of the machine; the player
-      // is put back where they stood when the workstation closes
-      s.savedPose ??= { x: s.x, z: s.z, yaw: s.yaw, pitch: s.pitch };
-      const spot = localToWorld(p, BAY_FURNITURE.viewSpot.x, BAY_FURNITURE.viewSpot.z);
-      s.x = spot.x;
-      s.z = spot.z;
-      s.eye = PLAYER.eye;
-      s.orbit = null;
+      // look down at the machine from the aisle side so it fills the strip the overlay leaves
+      // uncovered (right side); the player is put back where they stood when the workstation closes
+      s.savedPose ??= { x: s.x, z: s.z, eye: s.eye, yaw: s.yaw, pitch: s.pitch };
+      setOrbit(null);
       s.vx = s.vz = 0;
-      const fp = BAY_FURNITURE.machineFocus;
-      const f = localToWorld(p, fp.x, fp.z);
-      // put the machine in the middle of the strip the overlay leaves uncovered (right side)
-      const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * camera.aspect;
-      const off = Math.atan(WORKSTATION_COVER * tanH);
-      s.yaw = yawTo(s.x, s.z, f.x, f.z) + off;
-      s.pitch = Math.atan2(fp.y - s.eye, Math.hypot(f.x - s.x, f.z - s.z));
+      const group = scene.getObjectByName(machineGroupName(bayId));
+      const box = clampMachineBox(group ? measureLocalBox(group, bay.placement) : null);
+      const width = gl.domElement.clientWidth || window.innerWidth;
+      const height = gl.domElement.clientHeight || window.innerHeight;
+      const cover = workstationCover(width);
+      const pose = frameMachine(bay.placement, box, { fov: camera.fov, aspect: camera.aspect, cover });
+      Object.assign(s, pose);
+      applyStripView(camera, width, height, cover);
+      camera.updateProjectionMatrix();
+      s.framedFor = `${camera.fov}:${camera.aspect}`;
+      viewState.focusBay = bayId;
+    };
+    const setOrbit = (o: Orbit | null) => {
+      s.orbit = o;
+      viewState.focusBay = o ? (bayAt(world.bays, o.cx, o.cz, 0)?.id ?? null) : null;
+      useGame.getState().setOrbiting(!!o);
     };
     const toggleOrbit = () => {
       if (s.orbit) {
-        s.orbit = null;
+        setOrbit(null);
         return;
       }
       const bay = bayAt(world.bays, s.x, s.z, 3);
-      if (!bay) return;
+      if (!bay) {
+        useGame.getState().flash('Walk up to a bay to orbit its machine');
+        return;
+      }
       const fp = BAY_FURNITURE.machineFocus;
       const f = localToWorld(bay.placement, fp.x, fp.z);
       release();
-      s.orbit = { cx: f.x, cy: fp.y, cz: f.z, yaw: yawTo(f.x, f.z, s.x, s.z) + Math.PI, pitch: -0.45, dist: 7 };
+      setOrbit({ cx: f.x, cy: fp.y, cz: f.z, yaw: yawTo(f.x, f.z, s.x, s.z) + Math.PI, pitch: -0.45, dist: 7 });
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -284,11 +298,15 @@ export function Player() {
         if (s.savedPose) {
           Object.assign(s, s.savedPose);
           s.savedPose = null;
+          s.framedFor = '';
+          camera.clearViewOffset();
+          if (!s.orbit) viewState.focusBay = null;
         }
         // closing an overlay from a click: take the pointer back (fails quietly without a user gesture)
         requestLock();
       }
     });
+    reframe.current = faceBay;
     // an overlay opened before the player mounted (e.g. ?ws=bay2)
     const g0 = useGame.getState();
     if (g0.overlay === 'workstation' && g0.workstationBay) faceBay(g0.workstationBay);
@@ -302,6 +320,7 @@ export function Player() {
     document.addEventListener('pointerlockchange', onLockChange);
     window.addEventListener('blur', onBlur);
     return () => {
+      reframe.current = null;
       unsub();
       release();
       window.removeEventListener('keydown', onKeyDown);
@@ -313,7 +332,7 @@ export function Player() {
       document.removeEventListener('pointerlockchange', onLockChange);
       window.removeEventListener('blur', onBlur);
     };
-  }, [camera, gl, raycaster, centre]);
+  }, [camera, gl, scene, raycaster, centre]);
 
   useFrame((_, rawDt) => {
     const s = st.current;
@@ -360,10 +379,15 @@ export function Player() {
       camera.fov = g.settings.fov;
       camera.updateProjectionMatrix();
     }
+    if (g.overlay === 'workstation' && s.savedPose && s.framedFor !== `${camera.fov}:${camera.aspect}` && g.workstationBay) {
+      // the window (or the FOV) changed while the workstation is open: frame the machine again
+      reframe.current?.(g.workstationBay);
+    }
     if (s.orbit) {
       const o = s.orbit;
-      const cp = Math.cos(o.pitch);
-      camera.position.set(o.cx + Math.sin(o.yaw) * cp * o.dist, o.cy - Math.sin(o.pitch) * o.dist, o.cz + Math.cos(o.yaw) * cp * o.dist);
+      // stay inside the building and under the roof trusses
+      const e = orbitEye(o, BUILDING_RECT, CEILING.trussBottom - 0.5);
+      camera.position.set(e.x, e.y, e.z);
       camera.lookAt(o.cx, o.cy, o.cz);
     } else {
       camera.position.set(s.x, s.eye, s.z);

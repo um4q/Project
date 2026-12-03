@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import type { Bay } from '../../sim/bay';
 import { INK_OUT, INK_RUN, PIGMENTS, PIGMENT_RGB, inkColor, type InkRunState } from '../../sim/machines/inkRun';
 import type { RGB } from '../../sim/machines/process/liquid';
-import { Box, Cyl, DYN, GEO, LiquidColumn, MAT, Merged, PipeRun, StackLight, Stream, Valve, type V3 } from './process/parts';
+import { Box, Cyl, DYN, GEO, LiquidColumn, MAT, Merged, Overflow, PipeRun, StackLight, Stream, Valve, type V3 } from './process/parts';
 
 /** Mixing tank: centre, inner radius, bottom, height (brim) */
 const TX = 2.3;
@@ -209,6 +209,22 @@ function MixingTank({ st }: { st: Reader }) {
         }}
       />
       <mesh geometry={GEO.tube} material={MAT.acrylic} position={[0, Y0 + H / 2, 0]} scale={[R, H, R]} renderOrder={2} />
+      {/* overfilling: ink runs down the front-left of the shell onto the skid */}
+      <Overflow
+        x={0}
+        z={0}
+        radius={R + 0.006}
+        angle={-0.9}
+        brimY={Y1}
+        shellBottomY={Y0}
+        deckY={0.12}
+        palette={PIGMENT_RGB}
+        read={() => {
+          const s = st();
+          const top = s.liquid.layers[s.liquid.layers.length - 1];
+          return { spilling: s.overflowing, puddle: s.spilledM / 0.25, comp: s.overflowing && top ? top.c : null };
+        }}
+      />
       <Cyl p={[INLET[0] - TX, Y1 + 0.09, INLET[2] - TZ]} r={0.05} h={0.08} m={MAT.steel} />
       <Stream
         top={[INLET[0] - TX, Y1, INLET[2] - TZ]}

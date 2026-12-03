@@ -96,7 +96,8 @@ export class ThreeMotorMachine extends BaseMachine {
       m.angle = 0;
       m.pending = 0;
     }
-    this.stats = { m1_starts: 0, m2_starts: 0, m3_starts: 0, estops: 0, m1_rpm: 0, m2_rpm: 0, m3_rpm: 0 };
+    // the HUD shows the first four counters: live motor speeds first
+    this.stats = { m1_rpm: 0, m2_rpm: 0, m3_rpm: 0, estops: 0, m1_starts: 0, m2_starts: 0, m3_starts: 0 };
     this.alarmKey = -1;
     this.alarms = [];
   }

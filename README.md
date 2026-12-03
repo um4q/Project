@@ -16,16 +16,16 @@ Not built yet: Structured Text, SFC and FBD routines (ladder only), the scene ed
 
 | Key | Action |
 |---|---|
-| W A S D (Shift to run) | Walk |
-| Mouse | Look |
-| E or left click | Use the button / laptop under the crosshair (hold for momentary pushbuttons) |
-| Tab | Tablet: bay I/O map, live I/O, alarms, quick Run/Program |
-| V | Orbit camera around the nearby machine |
-| Esc | Close the open panel / pause menu (settings, save, reset machine, reload sample) |
+| W A S D / arrows (Shift to run) | Walk |
+| Mouse | Look (click the plant to capture the mouse) |
+| E or left click | Use the button / laptop / I/O cabinet door under the crosshair (hold for momentary pushbuttons; an E-stop latches on one press and releases on the next) |
+| Tab | Tablet: bay I/O map with live LEDs, alarms, machine stats, watch list, quick Run/Program, any bay |
+| V | Orbit camera around the nearby machine (mouse to circle, wheel to zoom, V again to walk) |
+| Esc | Close the open panel / pause menu (settings, save, reset machine, reload sample, controls help) |
 
-Walk into a bay, press **Start** on its panel (the traffic lights start by themselves), and use the **laptop** to open the PLC workstation: the ladder routine with live power flow, tags, Verify / Download / Run, errors and a watch list. The machine stays visible on the right while you work. Edits are downloaded with **Download** (Ctrl+D) and run with **Run** (Ctrl+Shift+R). Projects are saved in the browser (pause menu → Save) and can be exported as `.lsim.json`.
+Walk into a bay, press **Start** on its panel (the traffic lights start by themselves), and use the **laptop** to open the PLC workstation: the ladder routine with live power flow, tags, Verify / Download / Run, errors and a watch list. The camera frames the machine in the strip on the right while you work, and returns you to where you stood when the workstation closes. Edits are downloaded with **Download** (Ctrl+D) and run with **Run** (Ctrl+Shift+R; Ctrl+Shift+P for Program); **Load Sample** restores the working sample program. Projects are saved in the browser (workstation **Save** / Ctrl+S, or pause menu → Save projects) and can be exported / imported as `.lsim.json`. On the next page load every saved bay project is restored, downloaded and run (a saved project that does not verify is replaced by the sample program, so fix verify errors before saving).
 
-Developer URLs: `?preview=bytronic` (one machine with an orbit camera and a control strip), `?ws=bay2` (open a bay's workstation), `?tablet`, `?cam=x,z,yawDeg` (spawn position), `?debug` (exposes `window.__lsim`).
+Developer URLs: `?preview=bytronic` or `?preview=bay2` (one machine with an orbit camera and a control strip), `?ws=bay2` (open a bay's workstation), `?tablet`, `?cam=x,z,yawDeg[,pitchDeg[,eyeY]]` (spawn pose, skips the click-to-enter splash), `?debug` (exposes `window.__lsim = { gl, world, store }`), `?stats` (logs draw calls and triangles once), `?nomachines` (lab without the machine views, for draw-call budgeting).
 
 ## Setup
 
@@ -35,7 +35,7 @@ Requires Node.js 20+.
 npm install
 npm test            # all Vitest tests (headless engine)
 npm run typecheck   # TypeScript, no emit
-npm run dev         # browser shell (Stage 1: engine console with a demo program)
+npm run dev         # the game (Vite dev server)
 npm run build       # typecheck + production build
 npm run bench:scan  # scan-time performance test only
 ```
@@ -140,7 +140,7 @@ Analog channels scale linearly from the signal range to `lowEng`…`highEng` (co
 
 ### Project files
 
-A project (`ProjectDef`, see `src/plc/engine/project.ts`) holds the controller, UDTs, controller tags, I/O modules, tasks, and programs with their tags and routines. Ladder rungs are stored as neutral text. Projects will save to localStorage and export as `.lsim.json` (Stage 12).
+A project (`ProjectDef`, see `src/plc/engine/project.ts`) holds the controller, UDTs, controller tags, I/O modules, tasks, and programs with their tags and routines. Ladder rungs are stored as neutral text. The game saves each bay's project to localStorage (`logixsim.bay.<bayId>`) and the workstation exports / imports it as `.lsim.json`.
 
 ## Bays and I/O maps
 
@@ -162,7 +162,7 @@ Sample programs (ladder, loaded at start): Bytronic Lab 10 (start/stop, ring sor
 ```
 src/plc/    headless controller engine (see above)
 src/sim/    deterministic machine simulations (5 ms steps), bays (machine + controller + rack), world layout
-src/game/   React Three Fiber game: lab/ (building, bays, panels, cabinet, player), machines/ (3D views),
+src/game/   React Three Fiber game: lab/ (building, bays, panels, cabinet, player, camera framing), machines/ (3D views),
             workstation/ (PLC editor and tablet), ui/ (HUD, pause menu), store.ts (zustand)
 ```
 

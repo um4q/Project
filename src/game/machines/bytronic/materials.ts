@@ -80,7 +80,8 @@ export const RING_GEO = lathe(
   24,
 );
 
-export const LED_GEO = new THREE.SphereGeometry(0.0065, 8, 6);
+/** Sensor / valve LED (drawn larger than life so its state reads from the bay front) */
+export const LED_GEO = new THREE.SphereGeometry(0.0095, 10, 8);
 
 /** Small canvas used as a live text display (e.g. the gauge readout). */
 export function textCanvas(w: number, h: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; texture: THREE.CanvasTexture } {
@@ -159,4 +160,43 @@ export function beltTexture(): THREE.Texture {
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;
+}
+
+/**
+ * Station sign printed on a plate: a bold title and up to three lines of I/O
+ * ("I:0 Chain_Peg_Detect"), with I/O addresses highlighted. Aspect = w : h of
+ * the plate (canvas 128 px per 0.1 m).
+ */
+export function stationSignTexture(title: string, lines: readonly string[], w: number, h: number): THREE.CanvasTexture {
+  const W = Math.round(w * 1280);
+  const H = Math.round(h * 1280);
+  const { ctx: g, texture } = textCanvas(W, H);
+  g.fillStyle = '#f2f3f0';
+  g.fillRect(0, 0, W, H);
+  // blue title band
+  const band = Math.round(H * 0.44);
+  g.fillStyle = '#1d3557';
+  g.fillRect(0, 0, W, band);
+  g.fillStyle = '#ffffff';
+  g.textBaseline = 'middle';
+  g.font = `bold ${Math.round(band * 0.74)}px system-ui, Arial, sans-serif`;
+  g.fillText(title, 14, band / 2 + 2, W - 28);
+  const lh = (H - band - 8) / Math.max(3, lines.length);
+  g.font = `bold ${Math.round(lh * 0.78)}px ui-monospace, Consolas, monospace`;
+  lines.forEach((line, i) => {
+    const y = band + 4 + lh * (i + 0.5);
+    let x = 14;
+    // "I:0 Tag  O:1 Tag" -> addresses in blue, tags in black
+    for (const part of line.split(/(\b(?:I|O|AI):\d+\b)/)) {
+      if (!part) continue;
+      g.fillStyle = /^(?:I|O|AI):\d+$/.test(part) ? '#1f63c6' : '#16191d';
+      g.fillText(part, x, y + 1);
+      x += g.measureText(part).width;
+    }
+  });
+  g.strokeStyle = '#1d3557';
+  g.lineWidth = 4;
+  g.strokeRect(2, 2, W - 4, H - 4);
+  texture.needsUpdate = true;
+  return texture;
 }

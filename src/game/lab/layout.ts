@@ -27,12 +27,10 @@ export const BAY_FURNITURE = {
   cabinet: { x: 4.3, z: -3.9, w: 0.76, d: 0.4, h: 2.05 },
   /** Bay sign hanging above the front of the bay, facing the aisle */
   sign: { x: 0, y: 3.35, z: 4.35, w: 3.6, h: 0.78 },
-  /** Machine centre the camera looks at (workstation / orbit view) */
+  /** Machine centre the orbit camera circles (the workstation view frames the machine's bounds, see framing.ts) */
   machineFocus: { x: 0, y: 0.9, z: -1 },
   /** Where the player stands to use the laptop */
   laptopSpot: { x: 2.1, z: 4.25 },
-  /** Camera spot while the workstation is open: clear view past the desk and panel */
-  viewSpot: { x: 0.9, z: 6.4 },
 } as const;
 
 /** Height of the main cable trays and the truss bottom chord. */

@@ -79,7 +79,7 @@ export interface FlowSkidState {
   pulse: boolean;
   /** Pickup phase in pulses (fractional part < 0.5 = pulse high) */
   pulsePhase: number;
-  /** Pulses emitted since reset */
+  /** Pulses emitted since reset (rising edges of the pickup) */
   pulses: number;
   /** Litres pumped since reset (true value) */
   totalL: number;
@@ -161,7 +161,8 @@ export class FlowSkidMachine extends BaseMachine {
     S.deadHead = false;
     S.relief = false;
     this.deadT = 0;
-    this.stats = { flow_Lpm: 0, total_L: 0, pulses: 0, temp_C: Math.round(S.tempC * 10) / 10, pressure_kPa: Math.round(S.pressureKPa) };
+    // the HUD shows the first four: the three process values (the alarm lamp follows TT and PT) and the total
+    this.stats = { flow_Lpm: 0, temp_C: Math.round(S.tempC * 10) / 10, pressure_kPa: Math.round(S.pressureKPa), total_L: 0, pulses: 0 };
     this.alarmKey = -1;
     this.alarms = [];
   }
@@ -197,12 +198,12 @@ export class FlowSkidMachine extends BaseMachine {
     // ---- turbine meter: square wave, K pulses per litre
     const litres = (S.flowLpm / 60) * dt;
     S.totalL += litres;
-    const before = Math.floor(S.pulsePhase);
     S.pulsePhase += litres * K.kFactor;
-    const after = Math.floor(S.pulsePhase);
-    S.pulses += after - before;
     if (S.pulsePhase > 1e6) S.pulsePhase -= 1e6;
+    const wasHigh = S.pulse;
     S.pulse = S.pulsePhase - Math.floor(S.pulsePhase) < 0.5 && S.pulsePhase > 0;
+    // count rising edges, exactly what a counter on input 8 sees (the first pulse rises at phase 0+)
+    if (S.pulse && !wasHigh) S.pulses++;
     io.setInput(FS_IN.PULSE, S.pulse);
     S.flowDist = (S.flowDist + (S.flowLpm / K.maxFlowLpm) * K.visualVelocity * dt) % 1000;
 

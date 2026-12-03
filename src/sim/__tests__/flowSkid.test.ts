@@ -76,6 +76,16 @@ function press(bay: Bay, id: string) {
 }
 
 describe('flow skid physics', () => {
+  it('lists flow, temperature, pressure and the total first (the HUD shows four stats)', () => {
+    const m = new FlowSkidMachine(1);
+    expect(Object.keys(m.stats).slice(0, 4)).toEqual(['flow_Lpm', 'temp_C', 'pressure_kPa', 'total_L']);
+    const io = new FakeIO();
+    io.set(FS_OUT.PUMP);
+    run(m, io, 3);
+    expect(Object.keys(m.stats).slice(0, 4)).toEqual(['flow_Lpm', 'temp_C', 'pressure_kPa', 'total_L']);
+    expect(m.stats.pressure_kPa).toBeGreaterThan(300);
+  });
+
   it('wires Start N/O and Stop N/C, and the sliders clamp', () => {
     const m = new FlowSkidMachine(1);
     const io = new FakeIO();
@@ -187,6 +197,24 @@ describe('flow skid with the sample program (Lab 16)', () => {
     const t = c.readNumber('Total_L');
     ticks(bay, 3);
     expect(c.readNumber('Total_L')).toBe(t);
+  });
+
+  it('the machine pulse count agrees exactly with the PLC counter on input 8', () => {
+    const bay = newBay();
+    const m = bay.machine as FlowSkidMachine;
+    const c = bay.controller;
+    ticks(bay, 0.2);
+    press(bay, 'start');
+    for (const flow of [200, 37, 120]) {
+      m.setControl('flow', flow);
+      ticks(bay, 7);
+      expect(c.readNumber('Pulse_Ctr.ACC')).toBe(m.state.pulses);
+      expect(m.stats.pulses).toBe(m.state.pulses);
+    }
+    expect(m.state.pulses).toBeGreaterThan(100);
+    press(bay, 'stop');
+    ticks(bay, 6);
+    expect(c.readNumber('Pulse_Ctr.ACC')).toBe(m.state.pulses);
   });
 
   it('lights the alarm lamp above 60 °C or 600 kPa', () => {

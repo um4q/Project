@@ -10,6 +10,7 @@ import { useTick } from '../useTick';
 import { readLive } from './live';
 import { fmtScan, formatValue } from './operandInfo';
 import { WatchList } from './WatchList';
+import { statLabel, statValue } from '../ui/statLabel';
 import './workstation.css';
 import './tablet.css';
 
@@ -150,12 +151,18 @@ export function Tablet() {
                   <>
                     <div className="tb-h">Machine stats</div>
                     <div className="tb-stats">
-                      {stats.map(([k, v]) => (
-                        <div key={k} className="tb-stat">
-                          <span className="v">{formatValue(Math.round(v * 100) / 100)}</span>
-                          <span className="k">{k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase()}</span>
-                        </div>
-                      ))}
+                      {stats.map(([k, v]) => {
+                        const l = statLabel(k);
+                        return (
+                          <div key={k} className="tb-stat">
+                            <span className="v">
+                              {statValue(v)}
+                              {l.unit && <small> {l.unit}</small>}
+                            </span>
+                            <span className="k">{l.name}</span>
+                          </div>
+                        );
+                      })}
                     </div>
                   </>
                 )}

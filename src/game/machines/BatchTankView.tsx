@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import type { Bay } from '../../sim/bay';
 import { BATCH_FEED_HEX, BATCH_FEED_RGB, BATCH_TANK, BT_OUT, type BatchTankState } from '../../sim/machines/batchTank';
 import { mixColor, type RGB } from '../../sim/machines/process/liquid';
-import { Box, Cyl, DYN, GEO, Gauge, Led, LiquidColumn, MAT, Merged, Motor, PipeRun, StackLight, Stream, Valve, type V3 } from './process/parts';
+import { Box, Cyl, DYN, GEO, Gauge, Led, LiquidColumn, MAT, Merged, Motor, Overflow, PipeRun, StackLight, Stream, Valve, type V3 } from './process/parts';
 
 /** Main tank: centre x/z, inner radius, bottom and height (m) */
 const TX = 0;
@@ -28,6 +28,8 @@ const SZ = -2.35;
 const SR = 0.42;
 const SY0 = 0.58;
 const SH = 1.05;
+/** Top of the skid deck */
+const SKID_TOP = 0.12;
 
 const feedMats = BATCH_FEED_HEX.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.25 }));
 const _rgb: RGB = [0, 0, 0];
@@ -138,6 +140,22 @@ function MainTank({ st }: { st: Reader }) {
         }}
       />
       <mesh geometry={GEO.tube} material={MAT.acrylic} position={[0, Y0 + H / 2, 0]} scale={[R, H, R]} renderOrder={2} />
+      {/* overfilling: liquid runs down the front-right of the shell onto the skid */}
+      <Overflow
+        x={0}
+        z={0}
+        radius={R + 0.006}
+        angle={Math.PI / 3}
+        brimY={Y1}
+        shellBottomY={Y0}
+        deckY={SKID_TOP}
+        palette={BATCH_FEED_RGB}
+        read={() => {
+          const s = st();
+          const top = s.liquid.layers[s.liquid.layers.length - 1];
+          return { spilling: s.overflowing, puddle: s.spilledL / 400, comp: s.overflowing && top ? top.c : null };
+        }}
+      />
       {[0.5, 1.0].map((f) => (
         <mesh key={f} geometry={GEO.tube} material={MAT.steel} position={[0, Y0 + H * f, 0]} scale={[R + 0.008, 0.025, R + 0.008]} />
       ))}
@@ -168,7 +186,8 @@ function Blender({ st }: { st: Reader }) {
     if (rotor.current) rotor.current.rotation.y = st().blenderAngle;
   });
   const shaftTop = Y1 + 0.16;
-  const shaftBot = Y0 + 0.2;
+  // impeller blades (at shaftBot + 0.02) sit just below the level where the simulation counts them covered
+  const shaftBot = Y0 + BATCH_TANK.impellerLevel * H - 0.05;
   return (
     <group position={[TX, 0, TZ]}>
       {/* bridge across the lid */}
@@ -287,7 +306,6 @@ function Supply({ i, st }: { i: number; st: Reader }) {
   const px = x + sign * 0.32; // pump volute x
   const riserTop = 2.62;
   const inletX = TX + (i ? 0.33 : -0.33);
-  const pumpAngle = useRef(0);
   return (
     <group>
       {/* stand */}
@@ -313,7 +331,7 @@ function Supply({ i, st }: { i: number; st: Reader }) {
       />
       <Cyl p={[px, 0.34, SZ + 0.76]} r={0.11} h={0.09} m={MAT.darkSteel} axis="z" cast />
       <Box p={[px, 0.18, SZ + 0.88]} s={[0.24, 0.1, 0.5]} m={MAT.skid} />
-      <Motor p={[px, 0.34, SZ + 1.0]} rotY={-Math.PI / 2} len={0.28} rad={0.09} read={() => (pumpAngle.current = (pumpAngle.current + st().flows[i] * 0.9) % (Math.PI * 2))} />
+      <Motor p={[px, 0.34, SZ + 1.0]} rotY={-Math.PI / 2} len={0.28} rad={0.09} read={() => st().boosterAngle[i]} />
       <Box p={[px, 0.34, SZ + 0.85]} s={[0.12, 0.12, 0.07]} m={MAT.yellow} />
       {/* discharge riser with the actuated fill valve at eye level, then over to the lid inlet */}
       <PipeRun

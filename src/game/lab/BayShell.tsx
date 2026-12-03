@@ -3,7 +3,8 @@
  * operator panel, the workstation desk with the laptop, the I/O cabinet and
  * the cable tray drop to it. The machine itself is drawn by its own view.
  */
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Bay } from '../../sim/bay';
 import { GeoBuilder } from './geo';
@@ -13,19 +14,30 @@ import { ControlPanel } from './ControlPanel';
 import { IoCabinet } from './IoCabinet';
 import { Laptop } from './Laptop';
 import { baySignTexture } from './textures';
+import { viewState } from './viewState';
 
 const S = BAY_FURNITURE.sign;
 const PLANE = new THREE.PlaneGeometry(1, 1);
 
+const STEEL = '#9aa1a8';
+
+let signGeo: THREE.BufferGeometry | null = null;
+/** Sign board and its hanger rods (same for every bay). */
+function signStatic(): THREE.BufferGeometry {
+  if (signGeo) return signGeo;
+  const g = new GeoBuilder();
+  g.box(S.x, S.y, S.z - 0.03, S.w + 0.08, S.h + 0.08, 0.05, '#1a232c');
+  for (const sx of [-1, 1]) g.box(S.x + sx * (S.w / 2 - 0.3), (S.y + S.h / 2 + CEILING.trussBottom) / 2, S.z - 0.03, 0.02, CEILING.trussBottom - S.y - S.h / 2, 0.02, STEEL);
+  signGeo = g.build();
+  return signGeo;
+}
+
 let shellGeo: THREE.BufferGeometry | null = null;
-/** Sign board, hanger rods and the cable tray branch (same for every bay). */
+/** The cable tray branch down to the I/O cabinet (same for every bay). */
 function shellStatic(): THREE.BufferGeometry {
   if (shellGeo) return shellGeo;
   const g = new GeoBuilder();
-  const steel = '#9aa1a8';
-  // sign board and hangers
-  g.box(S.x, S.y, S.z - 0.03, S.w + 0.08, S.h + 0.08, 0.05, '#1a232c');
-  for (const sx of [-1, 1]) g.box(S.x + sx * (S.w / 2 - 0.3), (S.y + S.h / 2 + CEILING.trussBottom) / 2, S.z - 0.03, 0.02, CEILING.trussBottom - S.y - S.h / 2, 0.02, steel);
+  const steel = STEEL;
   // cable tray branch from the aisle tray to the cabinet, with hangers
   const cab = BAY_FURNITURE.cabinet;
   const y = CEILING.tray;
@@ -51,8 +63,16 @@ function subtitle(description: string): string {
   return cut.slice(0, cut.lastIndexOf(' ')) + '…';
 }
 
+/**
+ * The hanging bay sign. It is hidden while the camera studies this bay (orbit
+ * view, workstation view): from there it would hang right in front of the machine.
+ */
 export function BaySign({ bay }: { bay: Bay }) {
   const bayNo = bay.id.replace(/\D/g, '') || bay.id;
+  const ref = useRef<THREE.Group>(null);
+  useFrame(() => {
+    if (ref.current) ref.current.visible = viewState.focusBay !== bay.id;
+  });
   const mat = useMemo(() => {
     const map = baySignTexture(bayNo, bay.title, subtitle(bay.def.description));
     // slightly self-lit so the sign reads from the far end of the aisle
@@ -65,7 +85,12 @@ export function BaySign({ bay }: { bay: Bay }) {
     },
     [mat],
   );
-  return <mesh geometry={PLANE} material={mat} position={[S.x, S.y, S.z]} scale={[S.w, S.h, 1]} />;
+  return (
+    <group ref={ref}>
+      <mesh geometry={signStatic()} material={LAB_MAT.steel()} />
+      <mesh geometry={PLANE} material={mat} position={[S.x, S.y, S.z]} scale={[S.w, S.h, 1]} />
+    </group>
+  );
 }
 
 export function BayShell({ bay }: { bay: Bay }) {

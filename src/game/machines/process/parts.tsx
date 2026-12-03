@@ -417,6 +417,91 @@ export function LiquidColumn({
 }
 
 /**
+ * Liquid spilling over a tank brim: a thin sheet running down the outside of
+ * the shell at one spot (angle 0 = +Z), a stream falling from the bottom of the
+ * shell to the deck and a puddle on the deck that grows with the spilled
+ * amount and stays until the machine is reset.
+ */
+export function Overflow({
+  x,
+  z,
+  radius,
+  angle,
+  brimY,
+  shellBottomY,
+  deckY,
+  palette,
+  maxPuddle = 1.1,
+  read,
+}: {
+  /** Tank centre (group frame) */
+  x: number;
+  z: number;
+  /** Outer radius of the shell the sheet runs down */
+  radius: number;
+  angle: number;
+  brimY: number;
+  /** Where the sheet leaves the shell and falls freely */
+  shellBottomY: number;
+  deckY: number;
+  palette: RGB[];
+  /** Largest puddle radius (m) */
+  maxPuddle?: number;
+  /** spilling now; puddle 0..1 (fraction of the largest puddle area); composition of the spilled liquid (null = keep the last colour) */
+  read: () => { spilling: boolean; puddle: number; comp: ArrayLike<number> | null };
+}) {
+  const arc = 0.32;
+  const sheetGeo = useMemo(() => new THREE.CylinderGeometry(1, 1, 1, 6, 1, true, angle - arc / 2, arc), [angle]);
+  const sheetMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.15, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }), []);
+  const puddleMat = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.1, metalness: 0.05, transparent: true, opacity: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    [],
+  );
+  useLayoutEffect(
+    () => () => {
+      sheetGeo.dispose();
+      sheetMat.dispose();
+      puddleMat.dispose();
+    },
+    [sheetGeo, sheetMat, puddleMat],
+  );
+  const sheet = useRef<THREE.Mesh>(null);
+  const fall = useRef<THREE.Mesh>(null);
+  const puddle = useRef<THREE.Mesh>(null);
+  const rgb = useMemo<RGB>(() => [0, 0, 0], []);
+  const sx = Math.sin(angle);
+  const cz = Math.cos(angle);
+  // the stream leaves the shell clear of the bottom flange
+  const fallR = radius + 0.07;
+  const puddleR = radius + 0.2;
+  useFrame(() => {
+    const { spilling, puddle: p, comp } = read();
+    if (comp) {
+      mixColor(comp, palette, rgb);
+      sheetMat.color.setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace);
+      puddleMat.color.setRGB(rgb[0] * 0.85, rgb[1] * 0.85, rgb[2] * 0.85, THREE.SRGBColorSpace);
+    }
+    if (sheet.current) sheet.current.visible = spilling;
+    if (fall.current) fall.current.visible = spilling;
+    const m = puddle.current;
+    if (m) {
+      const r = maxPuddle * Math.sqrt(Math.min(1, Math.max(0, p)));
+      m.visible = r > 0.02;
+      if (m.visible) m.scale.set(r, r, 1);
+    }
+  });
+  const h = brimY - shellBottomY;
+  const fh = shellBottomY - deckY;
+  return (
+    <group userData={DYN}>
+      <mesh ref={sheet} geometry={sheetGeo} material={sheetMat} position={[x, shellBottomY + h / 2, z]} scale={[radius + 0.004, h, radius + 0.004]} visible={false} renderOrder={3} />
+      <mesh ref={fall} geometry={GEO.cylLo} material={sheetMat} position={[x + sx * fallR, deckY + fh / 2, z + cz * fallR]} scale={[0.018, fh, 0.018]} visible={false} renderOrder={3} />
+      <mesh ref={puddle} geometry={GEO.disc} material={puddleMat} position={[x + sx * puddleR, deckY + 0.003, z + cz * puddleR]} rotation={[-Math.PI / 2, 0, 0]} visible={false} renderOrder={1} />
+    </group>
+  );
+}
+
+/**
  * A falling liquid stream from `top` down to a height read each frame;
  * thickness follows the flow (0..1), colour from `color`.
  */

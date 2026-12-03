@@ -382,6 +382,105 @@ describe('Bytronic machine: with the PLC (end to end)', () => {
     expect(bay.io.getOutput(BYT_OUT.green)).toBe(true);
   });
 
+  it('Stop and Start at any moment never jam the sort pusher and keep the reject tracking right', () => {
+    for (const seed of [1, 4]) {
+      const bay = newBay(seed);
+      bay.loadSample(true);
+      const m = bay.machine as BytronicMachine;
+      pressStart(bay);
+      for (let k = 0; k < 40; k++) {
+        ticks(bay, 3 + ((k * 7919) % 50) / 10);
+        m.setControl('stop', 1);
+        ticks(bay, 0.1);
+        m.setControl('stop', 0);
+        ticks(bay, 1);
+        pressStart(bay);
+      }
+      ticks(bay, 30);
+      const ctx = `seed ${seed} ${JSON.stringify(m.stats)}`;
+      expect(m.stats.jams, ctx).toBe(0);
+      expect(bay.controller.readNumber('Sort_Fault'), ctx).toBe(0);
+      // a Stop keeps the parts on the belt in order, so the tracking FIFO stays right
+      expect(m.stats.goodInRejectBin, ctx).toBe(0);
+      expect(m.stats.badInAssembledBin, ctx).toBe(0);
+      expect(m.stats.assembledBin, ctx).toBeGreaterThan(40);
+    }
+  });
+
+  it('a download while running (rings in the chute, a peg on its way to the sort area) does not lead to a jam', () => {
+    const bay = newBay(3);
+    bay.loadSample(true);
+    const m = bay.machine as BytronicMachine;
+    const c = bay.controller;
+    // four rings in a row fill the chute while the hopper holds the first one
+    m.emptyMagazine();
+    m.loadMagazine(['ring', 'ring', 'ring', 'ring', 'peg', 'ring', 'ring', 'peg', 'ring', 'peg', 'peg']);
+    pressStart(bay);
+    let k = 0;
+    const until = (cond: () => boolean) => {
+      while (!cond()) {
+        bay.tick();
+        if (++k > 60 / DT) throw new Error('setup not reached');
+      }
+    };
+    // download again (Load Sample) just after the 2nd peg has left the inductive sensor
+    until(() => m.state.chute.length >= 2 && m.stats.pegsAtSort === 1 && bay.io.getInput(BYT_IN.chainPeg));
+    until(() => !bay.io.getInput(BYT_IN.chainPeg));
+    ticks(bay, 0.05);
+    expect(m.stats.pegsAtSort).toBe(1); // the peg is between the sensors
+    const inChute = m.state.chute.length;
+    expect(bay.loadSample(true).ok).toBe(true);
+    pressStart(bay);
+    let worst = -Infinity;
+    ticks(bay, 60, () => {
+      worst = Math.max(worst, m.state.chute.length - c.readNumber('Chute_Count.ACC') - (c.readNumber('Disp_Active') ? 1 : 0));
+    });
+    const ctx = `${inChute} rings in the chute at the download ${JSON.stringify(m.stats)}`;
+    expect(worst, ctx).toBeLessThanOrEqual(0);
+    expect(m.stats.jams, ctx).toBe(0);
+    expect(m.alarms, ctx).toEqual([]);
+    // every peg got a ring, and the count is right again for the rings left over
+    expect(m.stats.assembled, ctx).toBe(4);
+    expect(c.readNumber('Disp_Active'), ctx).toBe(0);
+    expect(c.readNumber('Chute_Count.ACC'), ctx).toBe(m.state.chute.length);
+  });
+
+  it('E-stop: power off at once, red stack light and E-stop lamp; after the release amber (ready) and Start resumes', () => {
+    const bay = newBay();
+    bay.loadSample(true);
+    const m = bay.machine as BytronicMachine;
+    const lamp = (id: string) => m.indicators.find((i) => i.id === id)!.on(bay.io);
+    pressStart(bay);
+    ticks(bay, 10);
+    expect(bay.io.getOutput(BYT_OUT.green)).toBe(true);
+    expect(lamp('estop')).toBe(false);
+    m.setControl('estop', 1); // latch
+    m.setControl('estop', 0);
+    ticks(bay, 0.5);
+    expect(m.alarms.join()).toMatch(/Emergency stop/);
+    expect(lamp('estop')).toBe(true);
+    expect(bay.io.getOutput(BYT_OUT.chain) || bay.io.getOutput(BYT_OUT.belt)).toBe(false);
+    expect(bay.io.getOutput(BYT_OUT.red)).toBe(true);
+    expect(bay.io.getOutput(BYT_OUT.amber) || bay.io.getOutput(BYT_OUT.green)).toBe(false);
+    const travel = m.state.chainTravel;
+    // Start does nothing while the mushroom is latched
+    pressStart(bay);
+    ticks(bay, 2);
+    expect(m.state.chainTravel).toBe(travel);
+    m.setControl('estop', 1); // twist to release
+    m.setControl('estop', 0);
+    ticks(bay, 0.2);
+    expect(m.alarms).toEqual([]);
+    expect(lamp('estop')).toBe(false);
+    expect(bay.io.getOutput(BYT_OUT.red)).toBe(false);
+    expect(bay.io.getOutput(BYT_OUT.amber)).toBe(true);
+    expect(bay.io.getOutput(BYT_OUT.chain)).toBe(false); // no restart without a new Start
+    pressStart(bay);
+    ticks(bay, 1);
+    expect(m.state.chainTravel).toBeGreaterThan(travel);
+    expect(bay.io.getOutput(BYT_OUT.green)).toBe(true);
+  });
+
   it('with no PLC program (starter project) nothing moves', () => {
     const bay = newBay();
     const res = bay.download(starterProject(bytronicDef), true);
@@ -459,6 +558,31 @@ describe('Bytronic machine: with the PLC (end to end)', () => {
     ticks(bay, 0.1);
     expect(m.state.jammed).toBe(false);
     expect(m.alarms).toEqual([]);
+  });
+
+  it('the sample queue count never falls behind the chute: 7 rings in a row fill it to 5 and the 7th recirculates (no jam)', () => {
+    const bay = newBay(3);
+    expect(bay.loadSample(true).ok).toBe(true);
+    const m = bay.machine as BytronicMachine;
+    const c = bay.controller;
+    m.emptyMagazine();
+    m.loadMagazine(['ring', 'ring', 'ring', 'ring', 'ring', 'ring', 'ring']);
+    pressStart(bay);
+    // a ring is only out of the count while a dispense cycle is moving it from the chute to the hopper
+    let worst = -Infinity;
+    ticks(bay, 40, () => {
+      worst = Math.max(worst, m.state.chute.length - c.readNumber('Chute_Count.ACC') - (c.readNumber('Disp_Active') ? 1 : 0));
+    });
+    expect(worst).toBeLessThanOrEqual(0);
+    // the first ring (sorted into an empty chute) reached the hopper: the cam waited for it
+    expect(m.stats.ringsDispensed).toBe(1);
+    expect(m.state.hopper).not.toBeNull();
+    expect(m.state.chute).toHaveLength(BYT.chuteCapacity);
+    expect(c.readNumber('Chute_Count.ACC')).toBe(BYT.chuteCapacity);
+    expect(m.stats.jams).toBe(0);
+    expect(m.stats.ringsMissed).toBe(1);
+    expect(m.alarms).toEqual([]);
+    expect(bay.io.getOutput(BYT_OUT.amber)).toBe(true); // chute full
   });
 
   it('the sample program detects a stuck sort solenoid, stops the line with the red lamp, and Start recovers', () => {

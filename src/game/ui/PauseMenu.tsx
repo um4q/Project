@@ -15,11 +15,19 @@ const HELP: [string, string][] = [
   ['W A S D / arrows', 'Walk'],
   ['Shift', 'Run'],
   ['Mouse', 'Look around (click the plant to capture the mouse)'],
-  ['E / left click', 'Use what is under the crosshair - hold for momentary pushbuttons'],
-  ['Tab', 'Tablet (watch, forces, trends, briefing)'],
+  ['E / left click', 'Use what is under the crosshair - hold for momentary pushbuttons, press again to release an E-stop'],
+  ['Tab', 'Tablet: bay I/O map with live LEDs, alarms, machine stats, watch list, Run / Program'],
   ['V', 'Orbit camera around the nearest machine (V again to walk)'],
   ['Mouse wheel', 'Orbit camera zoom'],
   ['Esc', 'Close the open window / pause'],
+];
+
+const WS_HELP: [string, string][] = [
+  ['Ctrl+D', 'Verify and download to the controller'],
+  ['Ctrl+Shift+R / Ctrl+Shift+P', 'Run / Program mode'],
+  ['Ctrl+S', 'Save the bay project in this browser'],
+  ['Enter / Esc', 'Accept / cancel the rung being edited (double-click a rung to edit)'],
+  ['Insert / Delete', 'Add a rung / delete the selected rung'],
 ];
 
 export function PauseMenu() {
@@ -48,7 +56,14 @@ export function PauseMenu() {
   const bay = world.bay(bayId);
   const saveAll = () => {
     world.saveAll();
-    setToast({ text: `Saved the PLC projects of all ${world.bays.length} bays` });
+    // a saved project that does not verify cannot be downloaded when the page loads again
+    const broken = world.bays.filter((b) => !b.controller.verify(structuredClone(b.project)).ok);
+    if (broken.length)
+      setToast({
+        text: `Saved all ${world.bays.length} bays. ${broken.map((b) => b.id.replace('bay', 'Bay ')).join(', ')}: verify errors - until they are fixed, a page reload starts ${broken.length > 1 ? 'those bays' : 'that bay'} with the sample program`,
+        bad: true,
+      });
+    else setToast({ text: `Saved the PLC projects of all ${world.bays.length} bays` });
   };
   const resetMachine = () => {
     if (!bay) return;
@@ -141,7 +156,7 @@ export function PauseMenu() {
                   </button>
                 ))}
               </div>
-              <small>Low turns shadows off; high renders at full display resolution.</small>
+              <small>Low turns shadows off (and antialiasing after a page reload); high renders at full display resolution.</small>
             </div>
             <button className="ls-btn" onClick={() => setPage('main')}>
               Back
@@ -161,11 +176,22 @@ export function PauseMenu() {
                     <td>{v}</td>
                   </tr>
                 ))}
+                <tr className="ls-help-sec">
+                  <td colSpan={2}>PLC workstation (laptop)</td>
+                </tr>
+                {WS_HELP.map(([k, v]) => (
+                  <tr key={k}>
+                    <td>
+                      <kbd>{k}</kbd>
+                    </td>
+                    <td>{v}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
             <p className="ls-help-note">
-              Each bay has an operator panel (pushbuttons, E-stop, lamps), a laptop that opens the PLC workstation and an I/O cabinet whose module LEDs follow the
-              controller's inputs and outputs.
+              Each bay has an operator panel (pushbuttons, E-stop, lamps), a laptop that opens the PLC workstation and an I/O cabinet (E opens the door) whose
+              module LEDs follow the controller's inputs and outputs.
             </p>
             <button className="ls-btn" onClick={() => setPage('main')}>
               Back

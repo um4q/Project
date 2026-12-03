@@ -12,6 +12,7 @@ import { useGame } from '../store';
 import { Building } from './Building';
 import { Classroom } from './Classroom';
 import { BayShell } from './BayShell';
+import { machineGroupName } from './Player';
 
 function Lights() {
   const quality = useGame((s) => s.settings.quality);
@@ -85,7 +86,8 @@ export function Lab() {
         const View = MACHINE_VIEWS[bay.def.kind];
         return (
           <group key={bay.id} position={[bay.placement.x, 0, bay.placement.z]} rotation-y={bay.placement.rotationY}>
-            {!NO_MACHINES && <View bay={bay} />}
+            {/* named so the workstation camera can frame the machine */}
+            <group name={machineGroupName(bay.id)}>{!NO_MACHINES && <View bay={bay} />}</group>
             <BayShell bay={bay} />
           </group>
         );

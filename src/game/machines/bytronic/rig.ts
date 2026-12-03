@@ -29,7 +29,25 @@ export const STACK_Y = { green: 1.49, amber: 1.555, red: 1.62 };
 /** LVDT amplifier display on the gauge bridge front post (screen face centre) */
 export const GAUGE_DISPLAY = { x: BYT.gaugeX, y: 1.2, z: belt.z + 0.2535 };
 /** Nameplate on the front rail of the bench */
-export const NAMEPLATE = { x: 1.25, y: 0.69, z: bench.z1 - 0.07 + 0.0225, w: 0.62, h: 0.06 };
+export const NAMEPLATE = { x: -1.32, y: 0.69, z: bench.z1 - 0.07 + 0.0225, w: 0.56, h: 0.06 };
+
+export interface StationSign {
+  x: number;
+  title: string;
+  lines: string[];
+}
+
+/** Station signs on the bench front rail, under the station they name (I/O addresses as in the I/O map). */
+export const STATION_SIGNS: StationSign[] = [
+  { x: -1.9, title: 'ASSEMBLED', lines: ['Peg + ring falls off', 'the belt end into', 'the green bin'] },
+  { x: -0.75, title: 'REJECT', lines: [`I:${BYT_IN.rejectArea} Reject_Area_Detect`, `O:${BYT_OUT.reject} Reject_Solenoid`, `I:${BYT_IN.rejectReturn} Reject_Sol_Return`] },
+  { x: 0.25, title: 'GAUGE', lines: [`I:${BYT_IN.gaugeArea} Gauge_Area_Detect`, `O:${BYT_OUT.gauge} Gauge_Head_Sol`, 'AI:0 Gauge_Head 30-35 mm'] },
+  { x: 1.05, title: 'ASSEMBLY CHECK', lines: [`I:${BYT_IN.assemblyDetect} Assembly_Detect`, `I:${BYT_IN.ringAssembled} Ring_Assembled`, '(OFF = ring on peg)'] },
+  { x: 1.62, title: 'SORT / CHUTE', lines: [`I:${BYT_IN.chainPeg} Chain_Peg  I:${BYT_IN.sortArea} Sort_Area`, `O:${BYT_OUT.sort} Sort_Sol  I:${BYT_IN.sortReturn} Return`, `O:${BYT_OUT.dispense} Dispense  I:${BYT_IN.hopperFull} Hopper_Full`] },
+  { x: 2.2, title: 'CONVEYORS', lines: [`O:${BYT_OUT.chain} Chain_Conveyor`, `O:${BYT_OUT.belt} Belt_Conveyor`, `I:${BYT_IN.beltPeg} Belt_Peg_Detect`] },
+];
+/** Sign plate size and placement: hangs under the front edge of the bench top, clear of the trim and in front of the legs */
+export const SIGN = { w: 0.5, h: 0.2, y: TOP - 0.16, z: bench.z1 - 0.006 };
 
 export interface LedDef {
   pos: V3;

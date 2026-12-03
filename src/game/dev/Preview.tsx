@@ -54,7 +54,7 @@ function ControlStrip({ bay }: { bay: Bay }) {
       <div>IN  {bits(16, bay.io.getInput)}</div>
       <div>OUT {bits(16, bay.io.getOutput)}</div>
       <div>alarms: {m.alarms.join('; ') || '-'}</div>
-      <div>stats: {JSON.stringify(m.stats)}</div>
+      <div style={{ overflowWrap: 'anywhere' }}>stats: {JSON.stringify(m.stats)}</div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
         {m.controls.map((k) =>
           k.kind === 'slider' ? (

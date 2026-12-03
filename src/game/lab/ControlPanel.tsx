@@ -9,7 +9,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Bay } from '../../sim/bay';
 import type { InteractTarget } from '../interaction';
-import { Interactable } from './Interactable';
+import { Interactable, useOccluder } from './Interactable';
 import { GeoBuilder } from './geo';
 import { BAY_FURNITURE } from './layout';
 import { LAB_MAT, capMaterial } from './materials';
@@ -93,10 +93,12 @@ export function ControlPanel({ bay }: { bay: Bay }) {
     },
     [statics, legend],
   );
+  const enclosure = useRef<THREE.Mesh>(null);
+  useOccluder(enclosure);
   const f = BAY_FURNITURE.panel;
   return (
     <group position={[f.x, 0, f.z]}>
-      <mesh geometry={statics} material={LAB_MAT.painted()} castShadow receiveShadow />
+      <mesh ref={enclosure} geometry={statics} material={LAB_MAT.painted()} castShadow receiveShadow />
       <mesh geometry={PLANE_GEO} material={legend} position={[0, y0 + layout.height / 2, FACE_Z]} scale={[layout.width, layout.height, 1]} />
       <PanelLamps bay={bay} layout={layout} y0={y0} />
       {layout.ops.map((op) => (
@@ -191,7 +193,7 @@ function PanelOperator({ bay, op, y0 }: { bay: Bay; op: PanelOp; y0: number }) {
         {c.kind === 'estop' ? (
           <>
             <mesh geometry={STEM_GEO} material={LAB_MAT.knob()} position={[0, 0, 0.02]} />
-            <mesh geometry={MUSHROOM_GEO} material={capMaterial(c.color ?? '#e01b1b')} position={[0, 0, 0.04]} castShadow />
+            <mesh geometry={MUSHROOM_GEO} material={capMaterial(c.color ?? '#e01b1b')} position={[0, 0, 0.04]} />
           </>
         ) : c.kind === 'selector' ? (
           <>

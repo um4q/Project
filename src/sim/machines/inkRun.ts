@@ -97,6 +97,8 @@ export interface InkRunState {
   /** LT1 reading (m) as sent to the controller */
   lt1: number;
   overflowing: boolean;
+  /** Level spilled over the brim since the last reset (m of tank level; the puddle on the skid) */
+  spilledM: number;
   /** Output states as last read */
   outputs: boolean[];
   uniformity: number;
@@ -148,6 +150,7 @@ export class InkRunMachine extends BaseMachine {
       wavePhase: this.rand() * TAU,
       lt1: 0,
       overflowing: false,
+      spilledM: 0,
       outputs: new Array(9).fill(false),
       uniformity: 1,
       lastBatch: null,
@@ -178,6 +181,7 @@ export class InkRunMachine extends BaseMachine {
     let h = liq.total;
     if (h > K.brimM) {
       this.spilledM += h - K.brimM;
+      S.spilledM = this.spilledM;
       liq.removeTop(h - K.brimM);
       h = K.brimM;
       this.sinceSpill = 0;
@@ -246,6 +250,7 @@ export class InkRunMachine extends BaseMachine {
     S.wave = 0;
     S.lt1 = 0;
     S.overflowing = false;
+    S.spilledM = 0;
     S.uniformity = 1;
     S.lastBatch = null;
     this.pending = null;

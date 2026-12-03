@@ -75,6 +75,8 @@ export interface BatchTankState {
   flows: Float64Array;
   /** Supply tank levels 0..1 [Feed A, Feed B] */
   supply: Float64Array;
+  /** Feed booster pump shaft angles (rad, visual): they turn while their fill valve passes liquid */
+  boosterAngle: Float64Array;
   /** Heater element heat 0..1 (glow) */
   heaterGlow: number;
   /** Blender speed 0..1 and impeller angle (rad) */
@@ -89,6 +91,8 @@ export interface BatchTankState {
   empty: boolean;
   /** Liquid spilling over the brim right now */
   overflowing: boolean;
+  /** Litres spilled over the brim since the last reset (the puddle on the skid) */
+  spilledL: number;
   /** Output states as last read (stack light / lamps) */
   outputs: boolean[];
   /** Liquid colour mixed from feed fractions is computed by the view; uniformity 0..1 */
@@ -135,6 +139,7 @@ export class BatchTankMachine extends BaseMachine {
       valves: new Float64Array(3),
       flows: new Float64Array(3),
       supply: new Float64Array([0.85, 0.85]),
+      boosterAngle: new Float64Array(2),
       heaterGlow: 0,
       blenderSpeed: 0,
       blenderAngle: 0,
@@ -144,10 +149,12 @@ export class BatchTankMachine extends BaseMachine {
       tempOk: false,
       empty: true,
       overflowing: false,
+      spilledL: 0,
       outputs: [false, false, false, false, false],
       uniformity: 1,
     };
-    this.stats = { batches: 0, level_pct: 0, temp_C: BATCH_TANK.ambientC, drained_L: 0, spilled_L: 0 };
+    // the HUD shows the first four: level, temperature, finished batches and spills (an overfill mistake)
+    this.stats = { level_pct: 0, temp_C: BATCH_TANK.ambientC, batches: 0, spilled_L: 0, drained_L: 0 };
   }
 
   protected update(dt: number, io: FieldIO): void {
@@ -178,6 +185,7 @@ export class BatchTankMachine extends BaseMachine {
     for (let i = 0; i < 2; i++) {
       const open = S.valves[i];
       S.flows[i] = open;
+      S.boosterAngle[i] = (S.boosterAngle[i] + open * TAU * 3 * dt) % TAU;
       // supply tanks draw down while feeding and are topped up by the make-up line
       S.supply[i] = open > 0 ? Math.max(0.3, S.supply[i] - 0.02 * open * dt) : Math.min(0.85, S.supply[i] + 0.01 * dt);
     }
@@ -187,6 +195,7 @@ export class BatchTankMachine extends BaseMachine {
       const spill = V - K.capacityL;
       liq.removeTop(spill);
       this.spilledL += spill;
+      S.spilledL = this.spilledL;
       V = K.capacityL;
       this.sinceSpill = 0;
     } else this.sinceSpill += dt;
@@ -274,6 +283,7 @@ export class BatchTankMachine extends BaseMachine {
     S.blenderSpeed = 0;
     S.wave = 0;
     S.full = S.tempOk = S.overflowing = false;
+    S.spilledL = 0;
     S.empty = true;
     S.uniformity = 1;
     this.sinceSpill = 99;

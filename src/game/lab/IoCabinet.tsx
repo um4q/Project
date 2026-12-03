@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import type { Bay } from '../../sim/bay';
 import { SLOT } from '../../sim/rack';
 import type { InteractTarget } from '../interaction';
-import { Interactable } from './Interactable';
+import { Interactable, useOccluder } from './Interactable';
 import { GeoBuilder } from './geo';
 import { BAY_FURNITURE } from './layout';
 import { LAB_MAT } from './materials';
@@ -64,6 +64,8 @@ function warningMaterial(): THREE.MeshStandardMaterial {
   return (warnMat ??= new THREE.MeshStandardMaterial({ map: wallSignTexture(['DANGER', '230 V AC', 'ISOLATE BEFORE WORK'], '#f2c200', '#141414', 256, 192), roughness: 0.6 }));
 }
 const PLANE = new THREE.PlaneGeometry(1, 1);
+/** Invisible pick box over the whole door: the glass is one-sided and the frame is thin, so an open door could not be aimed at */
+const DOOR_HIT = new THREE.BoxGeometry(W, H - PLINTH, 0.04);
 
 let cabinetGeo: THREE.BufferGeometry | null = null;
 /** Static cabinet + interior (identical for every bay, built once). */
@@ -261,6 +263,8 @@ function RackLeds({ bay }: { bay: Bay }) {
 
 export function IoCabinet({ bay }: { bay: Bay }) {
   const door = useRef<THREE.Group>(null);
+  const shell = useRef<THREE.Mesh>(null);
+  useOccluder(shell);
   const state = useRef({ open: false, angle: 0 });
   const target = useMemo<InteractTarget>(
     () => ({
@@ -281,14 +285,15 @@ export function IoCabinet({ bay }: { bay: Bay }) {
   });
   return (
     <group position={[C.x, 0, C.z]}>
-      <mesh geometry={cabinetStatic()} material={LAB_MAT.painted()} castShadow receiveShadow />
+      <mesh ref={shell} geometry={cabinetStatic()} material={LAB_MAT.painted()} castShadow receiveShadow />
       <mesh geometry={PLANE} material={rackFaceMaterial()} position={[RACK.x0 + TOTAL_W / 2, RACK.railY, FACE_Z]} scale={[TOTAL_W, RACK.modH, 1]} />
       <RackLeds bay={bay} />
       <Interactable target={target}>
         <group ref={door} position={[-W / 2, PLINTH, DEP / 2 + 0.013]}>
-          <mesh geometry={doorStatic()} material={LAB_MAT.painted()} castShadow />
+          <mesh geometry={doorStatic()} material={LAB_MAT.painted()} />
           <mesh geometry={PLANE} material={LAB_MAT.glass()} position={[W / 2, (H - PLINTH) / 2, 0.002]} scale={[W - 0.1, H - PLINTH - 0.1, 1]} />
           <mesh geometry={PLANE} material={warningMaterial()} position={[W / 2, H - PLINTH - 0.14, 0.014]} scale={[0.16, 0.12, 1]} />
+          <mesh geometry={DOOR_HIT} visible={false} userData={{ hitBox: true }} position={[W / 2, (H - PLINTH) / 2, 0]} />
         </group>
       </Interactable>
     </group>

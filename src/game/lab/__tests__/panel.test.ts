@@ -161,4 +161,21 @@ describe('interaction picking', () => {
     g.visible = false;
     expect(pickTarget(ray, [g], 2.6)).toBeNull();
   });
+
+  it('a solid occluder in front blocks the pick (no pressing buttons through the back of a panel)', () => {
+    const btn = button('start', -1.5);
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 0.05));
+    wall.position.set(0, 0, -1);
+    wall.updateMatrixWorld(true);
+    expect(pickTarget(ray, [btn], 2.6, [wall])).toBeNull();
+    // an occluder behind the button does not matter
+    wall.position.set(0, 0, -2);
+    wall.updateMatrixWorld(true);
+    expect(pickTarget(ray, [btn], 2.6, [wall])?.target.label).toBe('start');
+    // a hidden occluder (e.g. a hidden sign) does not block
+    wall.position.set(0, 0, -1);
+    wall.visible = false;
+    wall.updateMatrixWorld(true);
+    expect(pickTarget(ray, [btn], 2.6, [wall])?.target.label).toBe('start');
+  });
 });

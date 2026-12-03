@@ -204,6 +204,14 @@ function WorkstationView({ bay }: { bay: Bay }) {
     }
   };
 
+  /** Save the editor project in this browser (restored, downloaded and run on the next page load). */
+  const saveProject = () => {
+    bay.save();
+    if (!verify.ok) toast(`Project saved in this browser - it has ${verify.errors.length} verify error(s): until they are fixed, a page reload starts this bay with the sample program`, 'err');
+    else if (bay.dirty) toast('Project saved in this browser (with edits that are not downloaded yet)', 'ok');
+    else toast('Project saved in this browser', 'ok');
+  };
+
   const resetTabs = () => {
     setTabs([mainTab(bay), { kind: 'tags', scope: null }]);
     setActiveKey(tabKey(mainTab(bay)));
@@ -218,10 +226,8 @@ function WorkstationView({ bay }: { bay: Bay }) {
     if (!e.shiftKey && k === 'd') doDownload();
     else if (e.shiftKey && k === 'r') setMode('RUN');
     else if (e.shiftKey && k === 'p') setMode('PROGRAM');
-    else if (!e.shiftKey && k === 's') {
-      bay.save();
-      toast('Project saved in this browser', 'ok');
-    } else return false;
+    else if (!e.shiftKey && k === 's') saveProject();
+    else return false;
     e.preventDefault();
     return true;
   };
@@ -314,7 +320,7 @@ function WorkstationView({ bay }: { bay: Bay }) {
         </span>
         <span className="ws-dim ws-bay-title">{bay.title}</span>
         <span className="ws-flex" />
-        <button className="ws-mbtn" title="Save the project in this browser (Ctrl+S)" onClick={() => (bay.save(), toast('Project saved in this browser', 'ok'))}>
+        <button className="ws-mbtn" title="Save the project in this browser (Ctrl+S)" onClick={saveProject}>
           Save
         </button>
         <button className="ws-mbtn" title="Download the project as a .lsim.json file" onClick={exportProject}>

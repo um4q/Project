@@ -133,6 +133,12 @@ describe('ink run physics', () => {
     expect(m.state.levelM).toBe(0);
     expect(m.stats.batches).toBe(1);
     expect(m.state.lastBatch?.levelM).toBeCloseTo(2.1, 2);
+    // the spilled ink stays on the skid (puddle) until the machine is reset
+    expect(m.state.spilledM).toBeGreaterThan(0.3);
+    expect(m.stats.spilled_m).toBeCloseTo(m.state.spilledM, 1);
+    m.reset();
+    expect(m.state.spilledM).toBe(0);
+    expect(m.stats.spilled_m).toBe(0);
   });
 });
 

@@ -263,24 +263,25 @@ export interface BytronicStats extends Record<string, number> {
   jams: number;
 }
 
+/** Fresh counters. The HUD shows the first four, so the production results come first. */
 function newStats(): BytronicStats {
   return {
+    assembledBin: 0,
+    rejectBin: 0,
+    ringsInChute: 0,
+    jams: 0,
     pegsEmitted: 0,
     ringsEmitted: 0,
     pegsAtSort: 0,
     ringsAtSort: 0,
     ringsSorted: 0,
-    ringsInChute: 0,
     ringsDispensed: 0,
     ringsMissed: 0,
     pegsToBelt: 0,
     assembled: 0,
     rejected: 0,
-    assembledBin: 0,
-    rejectBin: 0,
     badInAssembledBin: 0,
     goodInRejectBin: 0,
-    jams: 0,
   };
 }
 
@@ -342,6 +343,7 @@ export class BytronicMachine extends BaseMachine {
       { id: 'chain', label: 'Chain running', color: '#36d65a', on: (io) => io.getOutput(BYT_OUT.chain) },
       { id: 'belt', label: 'Belt running', color: '#36d65a', on: (io) => io.getOutput(BYT_OUT.belt) },
       { id: 'jam', label: 'Chute jam', color: '#ff3b30', on: () => this.state.jammed },
+      { id: 'estop', label: 'E-Stop Active', color: '#ff3b30', on: () => this.state.estop },
     );
     this.reset();
   }
@@ -940,6 +942,7 @@ const sample: SampleProgram = {
   tags: [
     { name: 'Running', dataType: 'BOOL', description: 'Line running (start/stop seal-in)' },
     { name: 'Peg_Coming', dataType: 'BOOL', description: 'The inductive sensor saw a peg: the next part at the sort area is a peg' },
+    { name: 'Peg_Tmr', dataType: 'TIMER', description: 'Peg memory timeout (chain running, no part at the sort area)' },
     { name: 'Sort_OS', dataType: 'BOOL', description: 'One-shot storage' },
     { name: 'Sort_Edge', dataType: 'BOOL', description: 'Part arrived at the sort area (one scan)' },
     { name: 'Sort_Req', dataType: 'BOOL', description: 'Sort pulse in progress' },
@@ -968,7 +971,14 @@ const sample: SampleProgram = {
     { name: 'Bad_Parts', dataType: 'DINT', description: 'Unassembled parts counted at the assembly check' },
   ],
   rungs: [
-    R('XIC Start_PB XIO Running [RES Track_Ctl ,OTU Peg_Coming ,OTU Sort_Fault ] ;', 'Starting from stopped: clear the tracking FIFO, the peg memory and the sort fault.'),
+    R(
+      'XIC S:FS [MOV 5 Chute_Count.ACC ,OTL Chute_Count.DN ,OTL Peg_Coming ] ;',
+      'POWER-UP. After a download or a change to Run the PLC cannot see what is on the machine, so it assumes the worst: the chute is full (the dispense cycles count it down; a cam stroke with no ring drops nothing) and the next part at the sort area is a peg (it is not pushed; a ring just goes round to the tray). Guessing the other way could push a 6th ring or a peg into the chute and jam it.',
+    ),
+    R(
+      'XIC Start_PB XIO Running XIC Sort_Fault [RES Track_Ctl ,OTU Sort_Fault ] ;',
+      'Restarting after a sort fault: the jam was cleared by emptying the machine, so forget the tracked parts and clear the fault. A normal Stop keeps the tracking: the parts stay on the belt in order.',
+    ),
     R('XIO Sort_Sol_Return TON Sort_Ret_Tmr 1000 0 ;', 'SORT PUSHER WATCHDOG. The sort pusher must be back home within 1 s.'),
     R(
       'XIC Sort_Ret_Tmr.DN OTL Sort_Fault ;',
@@ -983,6 +993,11 @@ const sample: SampleProgram = {
       'XIC Chain_Peg_Detect OTL Peg_Coming ;',
       'SORTING. The inductive sensor only sees metal pegs. Remember that the next part to reach the sort area is a peg.',
     ),
+    R(
+      'XIC Peg_Coming XIO Chain_Peg_Detect XIC Chain_Conveyor TON Peg_Tmr 800 0 ;',
+      'A peg that has left the inductive sensor reaches the sort area within 0.4 s of chain travel. If no part arrives within 0.8 s, the memory is stale (the power-up guess, or a part taken off the chain).',
+    ),
+    R('XIC Peg_Tmr.DN OTU Peg_Coming ;', 'Forget a stale peg memory.'),
     R('XIC Sort_Area_Detect ONS Sort_OS OTE Sort_Edge ;', 'One-shot when a part arrives at the sort area.'),
     R(
       'XIC Sort_Edge XIO Peg_Coming XIC Running XIC Sort_Sol_Return XIO Chute_Count.DN OTL Sort_Req ;',
@@ -997,8 +1012,11 @@ const sample: SampleProgram = {
       '[XIO Hopper_Full XIC Running GRT Chute_Count.ACC 0 ,XIC Disp_Active ] XIO Disp_Tmr.DN OTE Disp_Active ;',
       'DISPENSING. Start a dispense cycle when the hopper is empty and rings are queued in the chute.',
     ),
-    R('XIC Disp_Active TON Disp_Tmr 1000 0 ;', 'Dispense cycle time (gives the ring time to drop into the hopper).'),
-    R('XIC Disp_Active LES Disp_Tmr.ACC 400 OTE Ring_Dispense_Sol ;', 'Turn the 45 degree cam for 400 ms: one ring drops into the hopper.'),
+    R('XIC Disp_Active TON Disp_Tmr 1200 0 ;', 'Dispense cycle time (gives the ring time to drop into the hopper).'),
+    R(
+      'XIC Disp_Active LES Disp_Tmr.ACC 800 OTE Ring_Dispense_Sol ;',
+      'Turn the 45 degree cam and hold it open for 800 ms: one ring drops into the hopper. A ring sorted into an empty chute needs about 0.6 s to slide down to the cam, so a shorter pulse would miss it and the queue count would fall behind the rings in the chute.',
+    ),
     R('XIC Disp_Active CTD Chute_Count 5 0 ;', 'One ring less in the chute (queue count down).'),
     R('XIC Assembly_Detect ONS Asm_OS OTE Asm_Edge ;', 'ASSEMBLY CHECK. One-shot when a part breaks the thru-beam.'),
     R(
@@ -1018,8 +1036,8 @@ const sample: SampleProgram = {
     R('XIC Reject_Req TON Reject_Tmr 300 0 ;', 'Reject pulse length.'),
     R('XIC Reject_Req XIO Reject_Tmr.DN OTE Reject_Solenoid ;', 'Fire the reject solenoid for 300 ms.'),
     R('XIC Reject_Tmr.DN OTU Reject_Req ;', 'End of the reject pulse.'),
-    R('[XIC Chute_Count.DN ,XIO Running XIO Sort_Fault ] OTE Stack_Amber ;', 'STACK LIGHT. Amber: chute full, or line stopped and ready.'),
-    R('XIC Sort_Fault OTE Stack_Red ;', 'Red: sort pusher fault.'),
+    R('[XIC Chute_Count.DN ,XIO Running XIO Sort_Fault XIC E_Stop ] OTE Stack_Amber ;', 'STACK LIGHT. Amber: chute full, or line stopped and ready to start.'),
+    R('[XIC Sort_Fault ,XIO E_Stop ] OTE Stack_Red ;', 'Red: sort pusher fault, or the E-stop is pressed (E_Stop is N/C: OFF when pressed).'),
   ],
 };
 

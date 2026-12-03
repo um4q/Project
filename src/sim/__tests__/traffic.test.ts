@@ -145,6 +145,49 @@ describe('traffic intersection physics', () => {
     expect(m.alarms).toEqual([]);
   });
 
+  it('after conflicting greens are fixed, drivers stop for the wrecks, the box clears and traffic recovers without new crashes', () => {
+    for (const [seed, conflictS] of [[1, 31], [2, 31], [4, 31], [6, 31], [2, 3], [4, 15], [6, 7]]) {
+      const m = new TrafficMachine(seed);
+      const io = new FakeIO();
+      io.set(TL_OUT.NS_GREEN, TL_OUT.EW_GREEN);
+      // cars do not pile into a wreck: every crash is one NS car meeting one EW car
+      let pile = 0;
+      for (let i = 0; i < conflictS / DT; i++) {
+        m.step(DT, io);
+        pile = Math.max(pile, m.state.cars.filter((c) => c.crashed).length);
+      }
+      if (conflictS > 20) expect(m.stats.collisions, `seed ${seed}`).toBeGreaterThan(1);
+      expect(pile, `seed ${seed}`).toBeLessThanOrEqual(4);
+      // the player fixes the logic: alternate NS / EW greens with amber and all-red
+      const phases = [
+        [TL_OUT.NS_GREEN, EW_RED],
+        [TL_OUT.NS_AMBER, EW_RED],
+        [NS_RED, EW_RED],
+        [NS_RED, TL_OUT.EW_GREEN],
+        [NS_RED, TL_OUT.EW_AMBER],
+        [NS_RED, EW_RED],
+      ];
+      const secs = [8, 3, 1, 8, 3, 1];
+      let settled = -1;
+      let p0 = [0, 0];
+      for (let k = 0; k < 6 * 6; k++) {
+        io.set(...phases[k % 6]);
+        run(m, io, secs[k % 6]);
+        // cars caught in the box when the lights changed may still touch; 12 s later the box is clear
+        // (and never locked up: traffic keeps flowing both ways below)
+        if (k === 2) settled = m.stats.collisions;
+        if (k === 11) {
+          expect(m.state.cars.some((c) => c.crashed), `seed ${seed}: every wreck towed`).toBe(false);
+          p0 = [m.stats.ns_passed, m.stats.ew_passed];
+        }
+      }
+      expect(m.stats.collisions, `seed ${seed}: no new crashes once the lights are right`).toBe(settled);
+      expect(m.stats.ns_passed - p0[0], `seed ${seed}`).toBeGreaterThan(20);
+      expect(m.stats.ew_passed - p0[1], `seed ${seed}`).toBeGreaterThan(20);
+      expect(m.alarms).toEqual([]);
+    }
+  });
+
   it('reset puts the cars back and clears stats', () => {
     const m = new TrafficMachine(2);
     const io = new FakeIO();
@@ -210,6 +253,19 @@ describe('traffic intersection with the sample program (Lab 17)', () => {
     expect(m.stats.collisions).toBe(0);
     expect(m.alarms).toEqual([]);
     expect(bay.controller.readNumber('Cycle_Count.ACC')).toBeGreaterThanOrEqual(2);
+  });
+
+  it('never crashes with the sample sequence, whatever the car mix: amber runners clear the box before cross traffic enters', () => {
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const bay = new Bay('t', trafficDef, { x: 0, z: 0, rotationY: 0 }, seed);
+      expect(bay.loadSample(true).ok).toBe(true);
+      const m = bay.machine as TrafficMachine;
+      ticks(bay, 100);
+      expect(m.stats.collisions, `seed ${seed}`).toBe(0);
+      expect(m.stats.ns_passed, `seed ${seed}`).toBeGreaterThan(10);
+      expect(m.stats.ew_passed, `seed ${seed}`).toBeGreaterThan(10);
+      expect(m.alarms, `seed ${seed}`).toEqual([]);
+    }
   });
 
   it('Stop shows red both ways and holds the traffic; Start resumes with NS green', () => {

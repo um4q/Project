@@ -209,6 +209,49 @@ describe('batch tank physics', () => {
     expect(m.alarms).toEqual([]);
     expect(m.stats.batches).toBe(0);
   });
+
+  it('keeps the spilled volume in the state for the puddle on the skid until reset', () => {
+    const m = new BatchTankMachine(1);
+    const io = new FakeIO();
+    io.set(BT_OUT.FILL1, true);
+    io.set(BT_OUT.FILL2, true);
+    run(m, io, 12); // 50 L/s into a 500 L tank: about 90 L over the brim
+    expect(m.state.overflowing).toBe(true);
+    expect(m.state.spilledL).toBeGreaterThan(50);
+    expect(m.stats.spilled_L).toBe(Math.round(m.state.spilledL));
+    io.set(BT_OUT.FILL1, false);
+    io.set(BT_OUT.FILL2, false);
+    run(m, io, 2);
+    const spilled = m.state.spilledL;
+    expect(m.state.overflowing).toBe(false);
+    expect(spilled).toBeGreaterThan(50); // the puddle stays after the spill stops
+    run(m, io, 2);
+    expect(m.state.spilledL).toBe(spilled);
+    m.reset();
+    expect(m.state.spilledL).toBe(0);
+    expect(m.stats.spilled_L).toBe(0);
+  });
+
+  it('the feed booster pumps turn with sim time only while their fill valve passes liquid', () => {
+    const m = new BatchTankMachine(1);
+    const io = new FakeIO();
+    run(m, io, 1);
+    expect(Array.from(m.state.boosterAngle)).toEqual([0, 0]);
+    io.set(BT_OUT.FILL2, true);
+    run(m, io, 0.1);
+    const a = m.state.boosterAngle[1];
+    expect(a).toBeGreaterThan(0);
+    expect(m.state.boosterAngle[0]).toBe(0);
+    io.set(BT_OUT.FILL2, false);
+    run(m, io, 1); // valve closed: the pump stops
+    const b = m.state.boosterAngle[1];
+    run(m, io, 1);
+    expect(m.state.boosterAngle[1]).toBe(b);
+  });
+
+  it('lists level, temperature, batches and spills first (the HUD shows four stats)', () => {
+    expect(Object.keys(new BatchTankMachine(1).stats).slice(0, 4)).toEqual(['level_pct', 'temp_C', 'batches', 'spilled_L']);
+  });
 });
 
 describe('layered liquid helper', () => {

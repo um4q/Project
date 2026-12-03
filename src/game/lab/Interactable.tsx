@@ -3,13 +3,30 @@
  * use. The InteractTarget is stored in the group's userData[INTERACT_KEY] and
  * the group is registered so the player only raycasts against interactables.
  */
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import * as THREE from 'three';
 import type { ThreeElements } from '@react-three/fiber';
 import { INTERACT_KEY, REACH, type InteractTarget } from '../interaction';
 
 /** Every mounted interactable root (raycast candidates). */
 export const interactables = new Set<THREE.Object3D>();
+/**
+ * Solid props that hide the interactables behind them from the crosshair (panel
+ * enclosures, desks, cabinets): you cannot press a button through the back of a panel.
+ */
+export const occluders = new Set<THREE.Object3D>();
+
+/** Register the object behind `ref` as an occluder while it is mounted. */
+export function useOccluder(ref: RefObject<THREE.Object3D | null>): void {
+  useLayoutEffect(() => {
+    const o = ref.current;
+    if (!o) return;
+    occluders.add(o);
+    return () => {
+      occluders.delete(o);
+    };
+  }, [ref]);
+}
 
 type GroupProps = Omit<ThreeElements['group'], 'ref' | 'children'>;
 
@@ -47,12 +64,18 @@ const roots: THREE.Object3D[] = [];
 /**
  * Nearest interactable hit by `raycaster` within `reach`. Objects that are
  * hidden (or under a hidden parent) are skipped unless they are explicit hit
- * boxes (userData.hitBox).
+ * boxes (userData.hitBox). An occluder hit first blocks the pick.
  */
-export function pickTarget(raycaster: THREE.Raycaster, candidates: Iterable<THREE.Object3D> = interactables, reach = REACH): { target: InteractTarget; object: THREE.Object3D; distance: number } | null {
+export function pickTarget(
+  raycaster: THREE.Raycaster,
+  candidates: Iterable<THREE.Object3D> = interactables,
+  reach = REACH,
+  blockers: Iterable<THREE.Object3D> = occluders,
+): { target: InteractTarget; object: THREE.Object3D; distance: number } | null {
   roots.length = 0;
   for (const o of candidates) if (visibleChain(o)) roots.push(o);
   if (!roots.length) return null;
+  for (const o of blockers) if (visibleChain(o)) roots.push(o);
   hits.length = 0;
   const far = raycaster.far;
   raycaster.far = reach;
@@ -63,6 +86,8 @@ export function pickTarget(raycaster: THREE.Raycaster, candidates: Iterable<THRE
     if (!h.object.visible && !h.object.userData.hitBox) continue;
     const t = targetOf(h.object);
     if (t) return { target: t, object: h.object, distance: h.distance };
+    // not part of an interactable: a solid occluder in front of everything else
+    return null;
   }
   return null;
 }
