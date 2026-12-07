@@ -13,6 +13,7 @@
  */
 import { getInstruction, type LadderElement, type LadderInstr, type Rung } from '../../plc';
 import { boxInfo, isBox, symbolKind, symbolLetter, type BoxInfo, type OperandDescription, type SymbolKind } from './operandInfo';
+import type { SeriesRef, Slot } from './rungEdit';
 
 export const L = {
   /** Left rail x */
@@ -90,6 +91,61 @@ export interface RungLayout {
   outPower: PowerSrc;
   /** Number of elements (pre-order ids 0..count-1) */
   count: number;
+  /** Drop targets and element boxes for the graphical editor */
+  targets: LayoutTargets;
+}
+
+// ---------------------------------------------------------------------------- editor targets
+
+/** An insertion point drawn on a wire: the horizontal span [x1, x2] at wire y (x1 === x2 between two elements). */
+export interface DropSlot {
+  slot: Slot;
+  x1: number;
+  x2: number;
+  y: number;
+}
+
+/** Where a new (last) leg of a branch would go. */
+export interface LegTarget {
+  branch: number;
+  /** Index of the new leg (= current number of legs) */
+  leg: number;
+  /** Left and right vertical bar x */
+  x1: number;
+  x2: number;
+  /** Wire y of the last leg, and y of the new leg's wire */
+  yFrom: number;
+  y: number;
+}
+
+/** Extent of one element (instruction or branch) for hit tests and highlights. */
+export interface ElementBox {
+  id: number;
+  kind: 'instr' | 'branch';
+  series: SeriesRef;
+  /** Index in its series */
+  index: number;
+  x1: number;
+  x2: number;
+  /** Wire y */
+  y: number;
+  top: number;
+  bottom: number;
+}
+
+/** Geometry of a branch: its vertical bars and leg wires. */
+export interface BranchGeom {
+  id: number;
+  leftBar: number;
+  rightBar: number;
+  legYs: number[];
+}
+
+export interface LayoutTargets {
+  slots: DropSlot[];
+  legs: LegTarget[];
+  elements: ElementBox[];
+  branches: BranchGeom[];
 }
 
 export type Describe = (operand: string | undefined) => OperandDescription;
@@ -251,24 +307,36 @@ export function layoutRung(rung: Rung, describe: Describe, minWidth = 600): Rung
   const wires: WireSeg[] = [];
   let nextId = 0;
 
+  const targets: LayoutTargets = { slots: [], legs: [], elements: [], branches: [] };
+
   const wire = (x1: number, y1: number, x2: number, y2: number, power: PowerSrc) => {
     if (x1 !== x2 || y1 !== y2) wires.push({ x1, y1, x2, y2, power });
   };
 
-  /** Place a measured series; returns the power at its output. */
-  const placeSeries = (m: SeriesMeasure, x: number, y: number, pin: PowerSrc): PowerSrc => {
+  /**
+   * Place a measured series; returns the power at its output. `ref`/`base`
+   * address the series for the editor targets; returns the x of each element
+   * boundary in `bounds` (items + 1 values).
+   */
+  const placeSeries = (m: SeriesMeasure, x: number, y: number, pin: PowerSrc, ref: SeriesRef, base = 0, bounds: number[] = []): PowerSrc => {
     let p = pin;
     let cx = x;
+    bounds.push(x);
     if (!m.items.length) {
       wire(x, y, x + m.w, y, pin);
       return pin;
     }
-    for (const it of m.items) {
+    m.items.forEach((it, i) => {
+      const id = nextId;
       p = it.kind === 'instr' ? placeInstr(it, cx, y, p) : placeBranch(it, cx, y, p);
+      targets.elements.push({ id, kind: it.kind, series: ref, index: base + i, x1: cx, x2: cx + it.w, y, top: y - it.above, bottom: y + it.below });
       cx += it.w;
-    }
+      bounds.push(cx);
+    });
     return p;
   };
+
+  const slot = (ref: SeriesRef, index: number, x1: number, x2: number, y: number) => targets.slots.push({ slot: { ...ref, index }, x1, x2, y });
 
   const placeInstr = (m: InstrMeasure, x: number, y: number, pin: PowerSrc): PowerSrc => {
     const id = nextId++;
@@ -314,10 +382,17 @@ export function layoutRung(rung: Rung, describe: Describe, minWidth = 600): Rung
       if (i > 0) ly += m.legs[i - 1].below + L.legGap + leg.above;
       ys.push(ly);
       wire(leftBar, ly, legX, ly, pin);
-      const end = placeSeries(leg, legX, ly, pin);
+      const ref: SeriesRef = { branch: id, leg: i };
+      const b: number[] = [];
+      const end = placeSeries(leg, legX, ly, pin, ref, 0, b);
       ends.push(end);
       wire(legX + leg.w, ly, rightBar, ly, end);
+      if (!leg.items.length) slot(ref, 0, legX, rightBar, ly);
+      else b.forEach((bx, k) => slot(ref, k, bx, k === b.length - 1 ? rightBar : bx, ly));
     });
+    const last = m.legs[m.legs.length - 1];
+    if (last) targets.legs.push({ branch: id, leg: m.legs.length, x1: leftBar, x2: rightBar, yFrom: ys[ys.length - 1], y: ys[ys.length - 1] + last.below + 6 });
+    targets.branches.push({ id, leftBar, rightBar, legYs: ys });
     // lead-in / lead-out on the first leg's wire
     wire(x, y, leftBar, y, pin);
     wire(rightBar, y, x + m.w, y, out);
@@ -346,11 +421,22 @@ export function layoutRung(rung: Rung, describe: Describe, minWidth = 600): Rung
   const rung0: PowerSrc = { k: 'rung' };
 
   wire(L.railX, y, x0, y, rung0);
-  const pc = condM.items.length ? placeSeries(condM, x0, y, rung0) : rung0;
+  const main: SeriesRef = { branch: null, leg: 0 };
+  const cb: number[] = [];
+  const pc = condM.items.length ? placeSeries(condM, x0, y, rung0, main, 0, cb) : rung0;
   const outX = rightRailX - L.railLead - outM.w;
   wire(x0 + condM.w, y, outX, y, pc);
-  const po = outM.items.length ? placeSeries(outM, outX, y, pc) : pc;
+  const ob: number[] = [];
+  const po = outM.items.length ? placeSeries(outM, outX, y, pc, main, split, ob) : pc;
   wire(outX + outM.w, y, rightRailX, y, po);
+
+  // main series slots: element boundaries, with the gap between the conditions and the outputs as one slot
+  for (let k = 0; k < split; k++) slot(main, k, cb[k], cb[k], y);
+  slot(main, split, split > 0 ? cb[split] : x0, split < els.length ? ob[0] : rightRailX - L.railLead, y);
+  for (let k = split + 1; k <= els.length; k++) {
+    const bx = ob[k - split];
+    slot(main, k, bx, k === els.length ? Math.max(bx, rightRailX - L.railLead) : bx, y);
+  }
 
   return {
     width: rightRailX + L.railX,
@@ -361,6 +447,7 @@ export function layoutRung(rung: Rung, describe: Describe, minWidth = 600): Rung
     wires,
     outPower: po,
     count: nextId,
+    targets,
   };
 }
 
@@ -374,4 +461,37 @@ export function evalPower(src: PowerSrc, power: ArrayLike<number> | undefined, r
     case 'any':
       return src.of.some((s) => evalPower(s, power, rungIn));
   }
+}
+
+// ---------------------------------------------------------------------------- operand hit boxes
+
+/** Where an operand is drawn (for clicking it to edit, or dragging the tag). */
+export interface OperandBox {
+  /** Operand index of the instruction */
+  index: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Areas of the operand texts of a placed instruction (same geometry as RungView draws). */
+export function operandBoxes(it: PlacedInstr): OperandBox[] {
+  if (it.shape === 'box' && it.box) {
+    const box = it.box;
+    const bx = it.x + L.boxLead;
+    const bw = it.boxW ?? L.boxMinW;
+    const bitsW = box.bits.length ? L.bitsColW : 0;
+    let ry = it.y - L.boxTop + L.boxHeader;
+    return box.rows.map((r, i) => {
+      const h = L.operandLineH + (r.live && !r.inPlace ? L.valueLineH : 0);
+      const b = { index: i, x: bx + 2, y: ry, w: bw - 4 - bitsW, h };
+      ry += h;
+      return b;
+    });
+  }
+  if (!it.label) return [];
+  const cx = it.x + it.w / 2;
+  const tw = Math.min(textW(it.label), it.w - 6);
+  return [{ index: 0, x: cx - tw / 2 - 3, y: it.y - 26, w: tw + 6, h: 15 }];
 }
