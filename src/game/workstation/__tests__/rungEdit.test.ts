@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Controller, ladderProject, parseRung, walkRung, type AOIDef, type Rung } from '../../../plc';
+import { Controller, getInstruction, ladderProject, parseRung, serializeRung, walkRung, type AOIDef, type Rung } from '../../../plc';
 import { layoutRung } from '../ladderLayout';
 import { dropHitKey, hitDrop, nearestSlot } from '../ladderShared';
 import {
@@ -37,7 +37,15 @@ import {
 } from '../rungEdit';
 
 const P = (t: string) => parseRung(t);
-const T = (r: Rung | null | undefined) => (r ? rungToText(r) : 'null');
+/** Rung text compared in the spaced form (rungToText writes the paren form; AOI rungs stay as written). */
+const T = (r: Rung | null | undefined) => {
+  if (!r) return 'null';
+  const text = rungToText(r);
+  if (!text) return '';
+  let unknown = false;
+  walkRung(r.elements, (el) => void (el.kind === 'instr' && !getInstruction(el.mnemonic) && (unknown = true)));
+  return unknown ? text : serializeRung(parseRung(text), 'spaced');
+};
 const main = (index: number): Slot => ({ branch: null, leg: 0, index });
 const noDesc = () => ({});
 
@@ -333,7 +341,7 @@ describe('rungEdit operands', () => {
     expect(sameElements(P('xic a ote b').elements, P('XIC a OTE b ;').elements)).toBe(true);
     expect(sameElements(P('XIC A').elements, [])).toBe(false);
     expect(sameElements(P('[XIC A ,XIC B ]').elements, P('[XIC A ,XIC C ]').elements)).toBe(false);
-    expect(elementsText(P('[XIC A ,XIC B ]').elements)).toBe('[XIC A ,XIC B ]');
+    expect(elementsText(P('[XIC A ,XIC B ]').elements)).toBe('[XIC(A) ,XIC(B) ]');
   });
 });
 
@@ -371,7 +379,7 @@ describe('rungEdit results verify and round-trip', () => {
 
   it('an empty leg is accepted by the parser and verify (a bypass), an empty rung too', () => {
     const r = wrapInBranch(P('XIC A OTE Out ;'), 0)!.rung;
-    expect(rungToText(r)).toBe('[XIC A , ] OTE Out ;');
+    expect(rungToText(r)).toBe('[XIC(A) , ]OTE(Out);');
     expect(roundTrips(r)).toBe(true);
     expect(verify(rungToText(r)).ok).toBe(true);
     expect(verify('').ok).toBe(true);

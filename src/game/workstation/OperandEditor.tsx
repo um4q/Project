@@ -12,6 +12,7 @@ import { addTag, setRungText, undefinedTagFix } from './projectEdit';
 import { rungToText, setOperands, tryParseRung } from './rungEdit';
 import { operandSpecs, suggestOperands, undefinedTagName, type Suggestion } from './tagSuggest';
 import { DND_TAG, dragHas } from './dnd';
+import { operandFromTagPath } from './tagDrag';
 import type { WsApi } from './wsTypes';
 
 interface Props {
@@ -230,7 +231,7 @@ export function OperandEditor(p: Props) {
                   if (t) {
                     e.preventDefault();
                     e.stopPropagation();
-                    setValue(i, t);
+                    setValue(i, operandFromTagPath(t, p.program));
                   }
                 }}
               />

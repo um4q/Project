@@ -58,25 +58,17 @@ const lc = (s: string) => s.toLowerCase();
 
 // ---------------------------------------------------------------------------- text
 
-/** True when the rung calls an instruction the parser does not know (an Add-On Instruction). */
-function hasUnknown(elements: LadderElement[]): boolean {
-  let unknown = false;
-  walkRung(elements, (el) => {
-    if (el.kind === 'instr' && !getInstruction(el.mnemonic)) unknown = true;
-  });
-  return unknown;
-}
-
 /**
  * Neutral text of a rung as stored in the project: '' for an empty rung, else
- * serializeRung. Rungs calling unknown instructions (Add-On Instructions) use
- * the paren form, since spaced operands of an unknown instruction would
- * swallow the instructions after it when read back.
+ * serializeRung in the paren form (`XIC(A)OTE(B);`), the form imported projects
+ * use, so an edited rung reads like its neighbours. It also keeps the operands
+ * of unknown instructions (Add-On Instructions) from swallowing the instructions
+ * after them when read back.
  */
 export function rungToText(rung: Rung | LadderElement[]): string {
   const elements = Array.isArray(rung) ? rung : rung.elements;
   if (!elements.length) return '';
-  return serializeRung(elements, hasUnknown(elements) ? 'paren' : 'spaced');
+  return serializeRung(elements, 'paren');
 }
 
 /** Text of some elements for the clipboard (no trailing ';'). */

@@ -38,6 +38,7 @@ import { getRoutine, insertInstructionText, normalizeRungText, routineAsText, se
 import { readLive } from './live';
 import { RungView, type RungLive } from './RungView';
 import { DND_INSTR, DND_LADDER, DND_TAG, dragHas } from './dnd';
+import { operandFromTagPath } from './tagDrag';
 import { releaseLadder, setActiveLadder, type LadderCommand, type LadderTarget } from './ladderBus';
 import {
   DRAG_BRANCH,
@@ -916,7 +917,7 @@ export function LadderEditor({ api, program, routine, selected, onSelect, focusT
   /** A tag dropped on an operand sets it. */
   const dropTag = (rung: number, id: number, index: number, path: string) => {
     const r = parseNow(rung);
-    const next = r && setOperand(r, id, index, path);
+    const next = r && setOperand(r, id, index, operandFromTagPath(path, program));
     if (!next || !roundTrips(next)) return;
     apply(writeRung(rung, next));
     selectEl(rung, id);

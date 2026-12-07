@@ -538,6 +538,8 @@ function WorkstationView({ bay }: { bay: Bay }) {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       const root = rootRef.current;
       if (root && e.target instanceof Node && root.contains(e.target)) return;
+      // popups the panes render on document.body (the ladder context menu) close themselves
+      if (e.target instanceof Element && e.target.closest('.lx-menu')) return;
       e.preventDefault();
       keyRef.current.escape();
     };

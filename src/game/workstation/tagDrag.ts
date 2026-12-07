@@ -33,3 +33,13 @@ export function droppedTagPaths(dt: DataTransfer, rejected: string[] = []): stri
   }
   return out;
 }
+
+/**
+ * A dragged tag path as an operand of a routine in `program`: the watch and tag
+ * editor write tags of other than the first program as `Program:<name>.<tag>`;
+ * inside that program the tag is referenced by its plain name.
+ */
+export function operandFromTagPath(path: string, program: string): string {
+  const m = /^Program:([A-Za-z_]\w*)\.(.+)$/i.exec(path.trim());
+  return m && m[1].toLowerCase() === program.toLowerCase() ? m[2] : path.trim();
+}
