@@ -2,10 +2,12 @@
  * SVG drawing of one laid-out rung: wires, contacts, coils and boxes, with
  * online highlighting (energized wires green, true contacts/coils filled) and
  * live values in boxes. Rails are drawn by the rung row (CSS) so they run
- * continuously through rung comments.
+ * continuously through rung comments. The editor adds the selection
+ * highlight and the drop marker shown while dragging.
  */
 import { evalPower, L, symbolHalf, clip, textW, type PlacedInstr, type RungLayout } from './ladderLayout';
 import { formatValue, symbolLetter, symbolTrue } from './operandInfo';
+import type { DropHit } from './ladderShared';
 
 export interface RungLive {
   /** Power flow of this rung (only while running and scanned) */
@@ -22,23 +24,126 @@ interface Props {
   live: RungLive | null;
   errorEls?: Set<number>;
   preview?: boolean;
+  /** Selected element (instruction or branch) */
+  selected?: number | null;
+  /** Drop marker while something is dragged over the rung */
+  marker?: DropHit | null;
+  /** Element being dragged (drawn faded) */
+  dragging?: number | null;
 }
 
-export function RungView({ layout, live, errorEls, preview }: Props) {
+export function RungView({ layout, live, errorEls, preview, selected, marker, dragging }: Props) {
   const on = (src: PlacedInstr['powerIn']) => !!live && live.energized && evalPower(src, live.power, live.rungIn);
   return (
     <svg className={`ws-rung-svg${preview ? ' preview' : ''}`} width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`}>
+      {selected !== null && selected !== undefined && <Selection layout={layout} id={selected} />}
       {layout.wires.map((w, i) => (
         <line key={i} x1={w.x1} y1={w.y1} x2={w.x2} y2={w.y2} className={on(w.power) ? 'w on' : 'w'} />
       ))}
-      {layout.items.map((it) =>
-        it.shape === 'box' ? (
-          <BoxEl key={it.id} it={it} live={live} err={errorEls?.has(it.id)} />
-        ) : (
-          <SymbolEl key={it.id} it={it} live={live} err={errorEls?.has(it.id)} powered={!!live && live.energized && evalPower({ k: 'el', id: it.id }, live.power, live.rungIn)} />
-        ),
-      )}
+      {layout.items.map((it) => (
+        <g key={it.id} className={dragging === it.id || inDragged(layout, it.id, dragging) ? 'lx-dragging' : undefined}>
+          {it.shape === 'box' ? (
+            <BoxEl it={it} live={live} err={errorEls?.has(it.id)} />
+          ) : (
+            <SymbolEl it={it} live={live} err={errorEls?.has(it.id)} powered={!!live && live.energized && evalPower({ k: 'el', id: it.id }, live.power, live.rungIn)} />
+          )}
+        </g>
+      ))}
+      {!preview && !live?.energized && <EmptyLegs layout={layout} />}
+      {marker && <Marker m={marker} />}
     </svg>
+  );
+}
+
+/** True when instruction `id` lies inside the dragged branch. */
+function inDragged(layout: RungLayout, id: number, dragging: number | null | undefined): boolean {
+  if (dragging === null || dragging === undefined || id <= dragging) return false;
+  const b = layout.targets.elements.find((e) => e.id === dragging);
+  if (!b || b.kind !== 'branch') return false;
+  const e = layout.targets.elements.find((x) => x.id === id);
+  return !!e && e.x1 >= b.x1 && e.x2 <= b.x2 && e.top >= b.top - 1 && e.bottom <= b.bottom + 1;
+}
+
+function Selection({ layout, id }: { layout: RungLayout; id: number }) {
+  const e = layout.targets.elements.find((x) => x.id === id);
+  if (!e) return null;
+  if (e.kind === 'branch') {
+    const g = layout.targets.branches.find((b) => b.id === id);
+    if (!g) return null;
+    const y0 = g.legYs[0];
+    const y1 = g.legYs[g.legYs.length - 1];
+    return (
+      <g className="lx-sel-branch">
+        <rect x={g.leftBar - 4} y={y0 - 6} width={g.rightBar - g.leftBar + 8} height={y1 - y0 + 12} rx={3} />
+        <line x1={g.leftBar} y1={y0} x2={g.leftBar} y2={y1} />
+        <line x1={g.rightBar} y1={y0} x2={g.rightBar} y2={y1} />
+      </g>
+    );
+  }
+  return <rect className="lx-sel-box" x={e.x1 + 1} y={e.top - 2} width={e.x2 - e.x1 - 2} height={e.bottom - e.top + 4} rx={4} />;
+}
+
+/** A dashed "drop here" box on every empty branch leg. */
+function EmptyLegs({ layout }: { layout: RungLayout }) {
+  const t = layout.targets;
+  const used = new Set(t.elements.map((e) => `${e.series.branch}:${e.series.leg}`));
+  const empty = t.slots.filter((s) => s.slot.branch !== null && s.slot.index === 0 && !used.has(`${s.slot.branch}:${s.slot.leg}`));
+  if (!empty.length) return null;
+  return (
+    <g className="lx-empty-leg">
+      {empty.map((s) => {
+        const w = Math.min(26, Math.max(14, s.x2 - s.x1 - 10));
+        const cx = (s.x1 + s.x2) / 2;
+        return (
+          <g key={`${s.slot.branch}:${s.slot.leg}`}>
+            <rect x={cx - w / 2} y={s.y - 8} width={w} height={16} rx={3} />
+            <text x={cx} y={s.y + 4} textAnchor="middle">
+              +
+            </text>
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
+function Diamond({ x, y }: { x: number; y: number }) {
+  return <path className="lx-mk-dia" d={`M ${x} ${y - 6} L ${x + 6} ${y} L ${x} ${y + 6} L ${x - 6} ${y} Z`} />;
+}
+
+/** Green insertion marker of the drop target. */
+function Marker({ m }: { m: DropHit }) {
+  if (m.kind === 'slot') {
+    if (m.x2 - m.x1 < 2) {
+      return (
+        <g className="lx-mk">
+          <rect className="lx-mk-bar" x={m.x1 - 2} y={m.y - 16} width={4} height={32} rx={2} />
+          <Diamond x={m.x1} y={m.y} />
+        </g>
+      );
+    }
+    const cx = (m.x1 + m.x2) / 2;
+    return (
+      <g className="lx-mk">
+        <line className="lx-mk-line" x1={m.x1 + 4} y1={m.y} x2={m.x2 - 4} y2={m.y} />
+        <Diamond x={cx} y={m.y} />
+      </g>
+    );
+  }
+  if (m.kind === 'leg') {
+    return (
+      <g className="lx-mk">
+        <path className="lx-mk-dash" d={`M ${m.x1} ${m.yFrom} V ${m.y} H ${m.x2} V ${m.yFrom}`} />
+        <Diamond x={(m.x1 + m.x2) / 2} y={m.y} />
+      </g>
+    );
+  }
+  const b = m.bottom + 5;
+  return (
+    <g className="lx-mk">
+      <path className="lx-mk-dash" d={`M ${m.x1 + 3} ${m.y} V ${b} H ${m.x2 - 3} V ${m.y}`} />
+      <Diamond x={(m.x1 + m.x2) / 2} y={b} />
+    </g>
   );
 }
 
