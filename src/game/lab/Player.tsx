@@ -5,6 +5,11 @@
  * V for an orbit camera around the nearest machine. Also keeps the store's
  * prompt, near bay and pointer-lock flag up to date.
  *
+ * While the PLC workstation is open the camera orbits that bay's machine and
+ * frames it in the part of the screen no workstation window covers
+ * (viewState.wsRegion): drag on the bay to orbit, right / Shift-drag to pan,
+ * wheel to zoom, double-click to re-frame. Layout changes re-frame smoothly.
+ *
  * Debug: ?cam=x,z,yawDeg[,pitchDeg[,eyeY]] spawns there (yaw 0 looks toward -Z,
  * 90 toward -X).
  */
@@ -17,7 +22,24 @@ import { useGame } from '../store';
 import type { InteractTarget } from '../interaction';
 import { pickTarget } from './Interactable';
 import { BAY_FURNITURE, BUILDING_RECT, CEILING, PLAYER, bayAt, buildColliders, localToWorld, parseCam, resolveCircle, yawTo } from './layout';
-import { applyStripView, clampMachineBox, frameMachine, measureLocalBox, orbitEye, workstationCover } from './framing';
+import {
+  FULL_REGION,
+  applyRegionView,
+  boxCentre,
+  boxCorners,
+  clampMachineBox,
+  cleanRegion,
+  fitOrbitDistance,
+  lerpRegion,
+  measureLocalBox,
+  orbitEye,
+  sameRegion,
+  stripRegion,
+  workstationCover,
+  wsOrbitEye,
+  type Region,
+  type Vec3,
+} from './framing';
 import { viewState } from './viewState';
 
 /** Last player position (read by the pause menu to pick the closest bay). */
@@ -45,6 +67,41 @@ const PITCH_LIMIT = 1.5;
 const PICK_INTERVAL = 0.05;
 const NEAR_INTERVAL = 0.2;
 const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+
+/** Highest eye of the workstation camera (under the cable trays) */
+const WS_MAX_EYE = 4.2;
+/** Home view of the workstation camera: azimuth from the bay's front toward +X, and pitch */
+const WS_HOME = { az: 0.16, pitch: -0.5 };
+
+/** The workstation camera: an orbit around the bay's machine, framed in the free screen region. */
+interface WsView {
+  bayId: string;
+  /** Machine box centre and corners (world) */
+  centre: Vec3;
+  points: Vec3[];
+  homeYaw: number;
+  /** Target orbit angles / zoom / pan (input) and the shown ones (smoothed) */
+  yaw: number;
+  pitch: number;
+  zoom: number;
+  pan: THREE.Vector3;
+  curYaw: number;
+  curPitch: number;
+  curPan: THREE.Vector3;
+  /** Distance that fits the machine into the target region, and what it was computed for */
+  fit: number;
+  fitKey: string;
+  /** Shown distance and region */
+  dist: number;
+  region: Region;
+  /** viewState.wsReframe last handled */
+  reframe: number;
+  /** 0..1: the move from the player's view into the workstation view */
+  blend: number;
+  fromPos: THREE.Vector3;
+  fromQuat: THREE.Quaternion;
+  drag: { pan: boolean; x: number; y: number } | null;
+}
 
 interface Orbit {
   cx: number;
@@ -75,8 +132,8 @@ interface PlayerState {
   wasActive: boolean;
   /** Pose before the workstation opened (restored when it closes) */
   savedPose: { x: number; z: number; eye: number; yaw: number; pitch: number } | null;
-  /** fov:aspect the workstation view was framed for (re-framed when the window changes) */
-  framedFor: string;
+  /** Workstation camera (while the workstation is open) */
+  ws: WsView | null;
 }
 
 const TEXT_INPUTS = new Set(['text', 'search', 'number', 'email', 'password', 'url', 'tel', '']);
@@ -86,6 +143,45 @@ function isTyping(t: EventTarget | null): boolean {
   if (t.isContentEditable || t.tagName === 'TEXTAREA') return true;
   return t instanceof HTMLInputElement && TEXT_INPUTS.has(t.type);
 }
+
+const regionKey = (r: Region) => `${r.x0.toFixed(4)},${r.y0.toFixed(4)},${r.x1.toFixed(4)},${r.y1.toFixed(4)}`;
+
+/** Where the workstation wants the machine: its published free region, else the strip right of the old docked panel. */
+function wsTargetRegion(canvas: HTMLCanvasElement): Region {
+  const width = canvas.clientWidth || window.innerWidth;
+  return cleanRegion(viewState.wsRegion ?? stripRegion(workstationCover(width)));
+}
+
+/** Measure the machine and the orbit distance that fits it into `target` (for the current angles). */
+function fitWsView(ws: WsView, target: Region, camera: THREE.PerspectiveCamera, scene: THREE.Object3D): void {
+  const bay = world.bay(ws.bayId);
+  if (!bay) return;
+  const group = scene.getObjectByName(machineGroupName(ws.bayId));
+  const box = clampMachineBox(group ? measureLocalBox(group, bay.placement) : null);
+  ws.centre = boxCentre(bay.placement, box);
+  ws.points = boxCorners(bay.placement, box, 0.9);
+  ws.fit = fitOrbitDistance(ws.centre, ws.points, {
+    fov: camera.fov,
+    aspect: camera.aspect,
+    region: target,
+    yaw: ws.yaw,
+    pitch: ws.pitch,
+    bounds: BUILDING_RECT,
+    maxEye: WS_MAX_EYE,
+  });
+  ws.fitKey = `${regionKey(target)}|${camera.fov}|${camera.aspect.toFixed(4)}`;
+}
+
+/** Back to the home view (angles, zoom, pan); re-fitted on the next frame. */
+function resetWsView(ws: WsView): void {
+  ws.yaw = ws.homeYaw;
+  ws.pitch = WS_HOME.pitch;
+  ws.zoom = 1;
+  ws.pan.set(0, 0, 0);
+  ws.fitKey = '';
+}
+
+const smoothstep = (t: number) => t * t * (3 - 2 * t);
 
 function initialState(): PlayerState {
   const cam = typeof location !== 'undefined' ? parseCam(new URLSearchParams(location.search).get('cam')) : null;
@@ -107,7 +203,7 @@ function initialState(): PlayerState {
     orbit: null,
     wasActive: true,
     savedPose: null,
-    framedFor: '',
+    ws: null,
   };
 }
 
@@ -120,7 +216,7 @@ export function Player() {
   const colliders = useMemo(() => buildColliders(world.bays.map((b) => b.placement)), []);
   const raycaster = useMemo(() => new THREE.Raycaster(), []);
   const centre = useMemo(() => new THREE.Vector2(0, 0), []);
-  const reframe = useRef<((bayId: string) => void) | null>(null);
+  const tmp = useMemo(() => ({ pos: new THREE.Vector3(), quat: new THREE.Quaternion(), right: new THREE.Vector3(), up: new THREE.Vector3() }), []);
 
   useEffect(() => {
     const s = st.current;
@@ -156,25 +252,51 @@ export function Player() {
         /* pointer lock unavailable (headless, iframe...) */
       }
     };
+    const wsTarget = () => wsTargetRegion(canvas);
+    const fitWs = (ws: WsView, r: Region) => fitWsView(ws, r, camera, scene);
     const faceBay = (bayId: string) => {
       const bay = world.bay(bayId);
       if (!bay) return;
-      // look down at the machine from the aisle side so it fills the strip the overlay leaves
-      // uncovered (right side); the player is put back where they stood when the workstation closes
+      // orbit the machine from the aisle side, framed in the screen region the workstation windows
+      // leave free; the player is put back where they stood when the workstation closes
       s.savedPose ??= { x: s.x, z: s.z, eye: s.eye, yaw: s.yaw, pitch: s.pitch };
       setOrbit(null);
       s.vx = s.vz = 0;
-      const group = scene.getObjectByName(machineGroupName(bayId));
-      const box = clampMachineBox(group ? measureLocalBox(group, bay.placement) : null);
-      const width = gl.domElement.clientWidth || window.innerWidth;
-      const height = gl.domElement.clientHeight || window.innerHeight;
-      const cover = workstationCover(width);
-      const pose = frameMachine(bay.placement, box, { fov: camera.fov, aspect: camera.aspect, cover });
-      Object.assign(s, pose);
-      applyStripView(camera, width, height, cover);
-      camera.updateProjectionMatrix();
-      s.framedFor = `${camera.fov}:${camera.aspect}`;
+      const homeYaw = WS_HOME.az + bay.placement.rotationY;
+      const ws: WsView = {
+        bayId,
+        centre: { x: 0, y: 0, z: 0 },
+        points: [],
+        homeYaw,
+        yaw: homeYaw,
+        pitch: WS_HOME.pitch,
+        zoom: 1,
+        pan: new THREE.Vector3(),
+        curYaw: homeYaw,
+        curPitch: WS_HOME.pitch,
+        curPan: new THREE.Vector3(),
+        fit: 8,
+        fitKey: '',
+        dist: 8,
+        region: wsTarget(),
+        reframe: viewState.wsReframe,
+        blend: 0,
+        fromPos: camera.position.clone(),
+        fromQuat: camera.quaternion.clone(),
+        drag: null,
+      };
+      s.ws = ws;
+      fitWs(ws, ws.region);
+      ws.dist = ws.fit;
+      canvas.style.cursor = 'grab';
       viewState.focusBay = bayId;
+    };
+    const endWs = () => {
+      if (!s.ws) return;
+      s.ws = null;
+      camera.clearViewOffset();
+      camera.updateProjectionMatrix();
+      canvas.style.cursor = '';
     };
     const setOrbit = (o: Orbit | null) => {
       s.orbit = o;
@@ -243,6 +365,14 @@ export function Player() {
       else s.keys.delete(e.code);
     };
     const onMouseDown = (e: MouseEvent) => {
+      if (s.ws) {
+        // workstation: drag the bay to orbit (right / middle / Shift-drag pans); keep the keyboard focus where it is
+        if (e.button > 2) return;
+        e.preventDefault();
+        s.ws.drag = { pan: e.button !== 0 || e.shiftKey, x: e.clientX, y: e.clientY };
+        canvas.style.cursor = 'grabbing';
+        return;
+      }
       if (e.button !== 0 || useGame.getState().overlay !== 'none') return;
       if (document.pointerLockElement !== canvas) {
         requestLock();
@@ -251,9 +381,41 @@ export function Player() {
       press();
     };
     const onMouseUp = (e: MouseEvent) => {
+      if (s.ws?.drag) {
+        s.ws.drag = null;
+        canvas.style.cursor = 'grab';
+        return;
+      }
       if (e.button === 0) release();
     };
     const onMouseMove = (e: MouseEvent) => {
+      const ws = s.ws;
+      if (ws?.drag) {
+        const dx = e.clientX - ws.drag.x;
+        const dy = e.clientY - ws.drag.y;
+        ws.drag.x = e.clientX;
+        ws.drag.y = e.clientY;
+        if (!e.buttons) {
+          ws.drag = null;
+          canvas.style.cursor = 'grab';
+          return;
+        }
+        if (ws.drag.pan) {
+          // move the look-at point in the view plane (about one pixel of the machine per pixel)
+          const h = canvas.clientHeight || window.innerHeight;
+          const k = (2 * ws.dist * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / h;
+          tmp.right.setFromMatrixColumn(camera.matrixWorld, 0);
+          tmp.up.setFromMatrixColumn(camera.matrixWorld, 1);
+          ws.pan.addScaledVector(tmp.right, -dx * k).addScaledVector(tmp.up, dy * k);
+          if (ws.pan.length() > 5) ws.pan.setLength(5);
+          ws.pan.y = Math.max(-ws.centre.y, ws.pan.y);
+        } else {
+          const k = 0.006 * useGame.getState().settings.mouseSensitivity;
+          ws.yaw -= dx * k;
+          ws.pitch = Math.min(-0.03, Math.max(-1.35, ws.pitch - dy * k));
+        }
+        return;
+      }
       if (document.pointerLockElement !== canvas || useGame.getState().overlay !== 'none') return;
       // some browsers emit one huge jump right after locking: ignore implausible deltas
       if (Math.abs(e.movementX) > 350 || Math.abs(e.movementY) > 350) return;
@@ -267,7 +429,14 @@ export function Player() {
       s.pitch = Math.min(PITCH_LIMIT, Math.max(-PITCH_LIMIT, s.pitch - e.movementY * k));
     };
     const onWheel = (e: WheelEvent) => {
-      if (s.orbit) s.orbit.dist = Math.min(14, Math.max(2.5, s.orbit.dist * (e.deltaY > 0 ? 1.1 : 0.9)));
+      if (s.ws) s.ws.zoom = Math.min(2.5, Math.max(0.3, s.ws.zoom * (e.deltaY > 0 ? 1.12 : 1 / 1.12)));
+      else if (s.orbit) s.orbit.dist = Math.min(14, Math.max(2.5, s.orbit.dist * (e.deltaY > 0 ? 1.1 : 0.9)));
+    };
+    const onDblClick = () => {
+      if (s.ws) resetWsView(s.ws);
+    };
+    const onContextMenu = (e: MouseEvent) => {
+      if (s.ws) e.preventDefault();
     };
     const onLockChange = () => {
       const locked = document.pointerLockElement === canvas;
@@ -292,21 +461,20 @@ export function Player() {
         s.keys.clear();
         s.hover = null;
         if (document.pointerLockElement === canvas) document.exitPointerLock();
-        if (g.overlay === 'workstation' && g.workstationBay) faceBay(g.workstationBay);
+        if (g.overlay === 'workstation' && g.workstationBay && (g.workstationBay !== prev.workstationBay || prev.overlay !== 'workstation' || !s.ws))
+          faceBay(g.workstationBay);
       } else if (prev.overlay !== 'none') {
         s.overlayClosedAt = performance.now();
+        endWs();
         if (s.savedPose) {
           Object.assign(s, s.savedPose);
           s.savedPose = null;
-          s.framedFor = '';
-          camera.clearViewOffset();
           if (!s.orbit) viewState.focusBay = null;
         }
         // closing an overlay from a click: take the pointer back (fails quietly without a user gesture)
         requestLock();
       }
     });
-    reframe.current = faceBay;
     // an overlay opened before the player mounted (e.g. ?ws=bay2)
     const g0 = useGame.getState();
     if (g0.overlay === 'workstation' && g0.workstationBay) faceBay(g0.workstationBay);
@@ -317,10 +485,12 @@ export function Player() {
     window.addEventListener('mouseup', onMouseUp);
     document.addEventListener('mousemove', onMouseMove);
     canvas.addEventListener('wheel', onWheel, { passive: true });
+    canvas.addEventListener('dblclick', onDblClick);
+    canvas.addEventListener('contextmenu', onContextMenu);
     document.addEventListener('pointerlockchange', onLockChange);
     window.addEventListener('blur', onBlur);
     return () => {
-      reframe.current = null;
+      endWs();
       unsub();
       release();
       window.removeEventListener('keydown', onKeyDown);
@@ -329,10 +499,12 @@ export function Player() {
       window.removeEventListener('mouseup', onMouseUp);
       document.removeEventListener('mousemove', onMouseMove);
       canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('dblclick', onDblClick);
+      canvas.removeEventListener('contextmenu', onContextMenu);
       document.removeEventListener('pointerlockchange', onLockChange);
       window.removeEventListener('blur', onBlur);
     };
-  }, [camera, gl, scene, raycaster, centre]);
+  }, [camera, gl, scene, raycaster, centre, tmp]);
 
   useFrame((_, rawDt) => {
     const s = st.current;
@@ -379,11 +551,9 @@ export function Player() {
       camera.fov = g.settings.fov;
       camera.updateProjectionMatrix();
     }
-    if (g.overlay === 'workstation' && s.savedPose && s.framedFor !== `${camera.fov}:${camera.aspect}` && g.workstationBay) {
-      // the window (or the FOV) changed while the workstation is open: frame the machine again
-      reframe.current?.(g.workstationBay);
-    }
-    if (s.orbit) {
+    if (s.ws) {
+      updateWsCamera(s.ws, dt);
+    } else if (s.orbit) {
       const o = s.orbit;
       // stay inside the building and under the roof trusses
       const e = orbitEye(o, BUILDING_RECT, CEILING.trussBottom - 0.5);
@@ -421,6 +591,44 @@ export function Player() {
       g.setNearBay(bayAt(world.bays, px, pz, 1)?.id ?? null);
     }
   });
+
+  /** Place the workstation camera: smoothed orbit around the machine, framed in the (smoothed) free region. */
+  function updateWsCamera(ws: WsView, dt: number) {
+    const canvas = gl.domElement;
+    const width = canvas.clientWidth || window.innerWidth;
+    const height = canvas.clientHeight || window.innerHeight;
+    if (viewState.wsReframe !== ws.reframe) {
+      ws.reframe = viewState.wsReframe;
+      resetWsView(ws);
+    }
+    const target = wsTargetRegion(canvas);
+    // a new free region, window size or FOV: fit the machine again (the zoom factor is kept)
+    if (ws.fitKey !== `${regionKey(target)}|${camera.fov}|${camera.aspect.toFixed(4)}`) fitWsView(ws, target, camera, scene);
+    const a = 1 - Math.exp(-dt * 6);
+    ws.region = sameRegion(ws.region, target) ? target : lerpRegion(ws.region, target, a);
+    ws.dist += (ws.fit * ws.zoom - ws.dist) * a;
+    const b = 1 - Math.exp(-dt * 14);
+    ws.curYaw += (ws.yaw - ws.curYaw) * b;
+    ws.curPitch += (ws.pitch - ws.curPitch) * b;
+    ws.curPan.lerp(ws.pan, b);
+    const c = { x: ws.centre.x + ws.curPan.x, y: ws.centre.y + ws.curPan.y, z: ws.centre.z + ws.curPan.z };
+    const e = wsOrbitEye(c, ws.curYaw, ws.curPitch, ws.dist, BUILDING_RECT, WS_MAX_EYE);
+    camera.position.set(e.x, e.y, e.z);
+    camera.lookAt(c.x, c.y, c.z);
+    let region = ws.region;
+    if (ws.blend < 1) {
+      // glide from where the player stood into the workstation view
+      ws.blend = Math.min(1, ws.blend + dt / 0.7);
+      const k = smoothstep(ws.blend);
+      tmp.pos.copy(camera.position);
+      tmp.quat.copy(camera.quaternion);
+      camera.position.lerpVectors(ws.fromPos, tmp.pos, k);
+      camera.quaternion.slerpQuaternions(ws.fromQuat, tmp.quat, k);
+      region = lerpRegion(FULL_REGION, region, k);
+    }
+    applyRegionView(camera, width, height, region);
+    camera.updateProjectionMatrix();
+  }
 
   return null;
 }

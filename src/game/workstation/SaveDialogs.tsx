@@ -1,8 +1,9 @@
 /**
  * Save file dialogs of the workstation: Save As (name + description) and Open
  * (built-in and user save files with open / rename / delete / duplicate /
- * export / import). Keys typed here never reach the game: the workstation
- * root stops them, and Esc closes the top-most dialog.
+ * export / import). Keys typed here never move the player (it ignores
+ * movement keys while the workstation is open), and Esc closes the top-most
+ * dialog.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SaveInfo, SaveStore } from '../../sim/saves';

@@ -375,11 +375,6 @@
 }
 
 /* ------------------------------------------------------------------ main layout */
-.ws-main {
-  flex: 1;
-  display: flex;
-  min-height: 0;
-}
 .ws-organizer {
   width: 214px;
   flex: none;
@@ -1225,40 +1220,7 @@
   color: #cfe3ff;
 }
 
-/* ------------------------------------------------------------------ bottom pane */
-.ws-bottom {
-  flex: none;
-  height: clamp(112px, 17vh, 230px);
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid #000;
-  background: var(--ws-bg2);
-}
-.ws-bottom.closed {
-  height: auto;
-}
-.ws-bottom-tabs {
-  display: flex;
-  align-items: center;
-  background: #15181d;
-  border-bottom: 1px solid #000;
-  flex: none;
-}
-.ws-bottom-tabs button {
-  background: none;
-  border: none;
-  border-top: 2px solid transparent;
-  padding: 3px 12px;
-  color: #9aa5b3;
-}
-.ws-bottom-tabs button.on {
-  color: #fff;
-  background: var(--ws-bg2);
-  border-top-color: var(--ws-accent);
-}
-.ws-bottom-tabs .ws-collapse {
-  padding: 3px 10px;
-}
+/* ------------------------------------------------------------------ errors and watch */
 .ws-count {
   display: inline-block;
   min-width: 16px;
@@ -1273,10 +1235,9 @@
   background: #c62828;
   color: #fff;
 }
-.ws-bottom-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
+.ws-count.warn {
+  background: #8a6417;
+  color: #ffe2a6;
 }
 .ws-errors-sum {
   padding: 3px 8px;
@@ -1347,21 +1308,7 @@
   max-width: 340px;
 }
 
-/* ------------------------------------------------------------------ status bar */
-.ws-status {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  height: 22px;
-  padding: 0 8px;
-  background: #13161a;
-  border-top: 1px solid #000;
-  font-size: 11px;
-  color: #b4beca;
-  white-space: nowrap;
-  overflow: hidden;
-}
+/* ------------------------------------------------------------------ status (taskbar) */
 .st-mode {
   font-weight: 700;
   padding: 0 7px;
@@ -1416,11 +1363,6 @@
   .ws-palette-btns .ws-hint,
   .ws-app {
     display: none;
-  }
-}
-@media (max-height: 820px) {
-  .ws-bottom {
-    height: 142px;
   }
 }
 
