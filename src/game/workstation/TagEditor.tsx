@@ -2,13 +2,17 @@
  * Tag Editor: Name / Alias For / Data Type / Description / Value with live
  * values (BOOLs toggle on click, numbers edit inline), expandable structures
  * and arrays, add and delete tags. Edits go to the editor project (dirty).
+ * Name cells are tag drag sources (DND_TAG, e.g. onto the watch or a rung).
  */
 import { useState } from 'react';
 import type { TagDef } from '../../plc';
 import { childPaths, formatValue, isAtomicType, parseValueInput, typeText } from './operandInfo';
 import { addTag, deleteTag, parseDims, scopeTags, updateTag } from './projectEdit';
 import { readLive, writeLive } from './live';
+import { startTagDrag } from './tagDrag';
+import { scopedPath } from './watchInfo';
 import type { WsApi } from './wsTypes';
+import './watch.css';
 
 const BASE_TYPES = ['BOOL', 'SINT', 'INT', 'DINT', 'REAL', 'TIMER', 'COUNTER', 'CONTROL', 'FBD_TIMER', 'FBD_COUNTER'];
 
@@ -30,6 +34,14 @@ export function TagEditor({ api, scope }: Props) {
   const c = bay.controller;
   const program = scope ?? project.programs[0]?.name ?? null;
   const downloaded = !!c.project;
+
+  /** Watch / drag path of a tag or member path of this scope (`Program:<name>.` outside the first program). */
+  const watchPathOf = (inner: string) => scopedPath(project, scope, inner);
+  const dragProps = (inner: string) => ({
+    draggable: true,
+    onDragStart: (e: React.DragEvent) => startTagDrag(e.dataTransfer, watchPathOf(inner)),
+    title: `${watchPathOf(inner)} - drag onto the Watch or a rung`,
+  });
 
   const toggleOpen = (k: string) => {
     const n = new Set(open);
@@ -119,7 +131,7 @@ export function TagEditor({ api, scope }: Props) {
       const k = ch.path.toLowerCase();
       out.push(
         <tr key={k} className="child">
-          <td className="name" style={{ paddingLeft: 8 + depth * 14 }}>
+          <td className="name wt-drag-src" style={{ paddingLeft: 8 + depth * 14 }} {...dragProps(ch.path)}>
             {!atomic ? (
               <button className="ws-exp" onClick={() => toggleOpen(k)}>
                 {open.has(k) ? '▾' : '▸'}
@@ -134,7 +146,7 @@ export function TagEditor({ api, scope }: Props) {
           <td />
           <td className="val">{atomic ? valueCell(ch.path, ch.dataType, k) : <span className="ws-dim">{'{...}'}</span>}</td>
           <td className="act">
-            <button className="ws-mini" title="Add to Watch" onClick={() => api.addWatch(ch.path)}>
+            <button className="ws-mini" title="Add to Watch" onClick={() => api.addWatch(watchPathOf(ch.path))}>
               +W
             </button>
           </td>
@@ -218,7 +230,7 @@ export function TagEditor({ api, scope }: Props) {
               const atomic = (isAtomicType(t.dataType) || !!t.alias) && !(t.dims && t.dims.length);
               return [
                 <tr key={k}>
-                  <td className="name">
+                  <td className="name wt-drag-src" {...dragProps(t.name)}>
                     {!atomic ? (
                       <button className="ws-exp" onClick={() => toggleOpen(k)}>
                         {open.has(k) ? '▾' : '▸'}
@@ -252,7 +264,7 @@ export function TagEditor({ api, scope }: Props) {
                   <td className="desc">{textCell(t, 'description')}</td>
                   <td className="val">{atomic ? valueCell(t.name, t.dataType, k) : <span className="ws-dim">{'{...}'}</span>}</td>
                   <td className="act">
-                    <button className="ws-mini" title="Add to Watch" onClick={() => api.addWatch(t.name)}>
+                    <button className="ws-mini" title="Add to Watch" onClick={() => api.addWatch(watchPathOf(t.name))}>
                       +W
                     </button>
                     <button className="ws-mini danger" title="Delete tag" onClick={() => api.ask(`Delete tag '${t.name}'? Rungs that use it will fail Verify.`, () => api.apply(deleteTag(project, scope, t.name)), 'Delete')}>

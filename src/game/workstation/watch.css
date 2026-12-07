@@ -1,0 +1,418 @@
+/* Watch tables (WatchList.tsx). Uses the .ws theme variables of workstation.css. */
+
+.wt-root {
+  container: wt / inline-size;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.wt-root:not(.compact) {
+  height: 100%;
+  background: var(--ws-bg2);
+}
+
+/* ------------------------------------------------------------------ table tabs */
+.wt-head {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  background: #15181d;
+  border-bottom: 1px solid #000;
+  min-height: 25px;
+}
+.wt-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.wt-tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  border: none;
+  border-top: 2px solid transparent;
+  border-right: 1px solid #262c34;
+  padding: 2px 10px;
+  color: #9aa5b3;
+  white-space: nowrap;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wt-tab:hover {
+  color: #fff;
+  background: #1c2129;
+}
+.wt-tab.on {
+  color: #fff;
+  background: var(--ws-bg2);
+  border-top-color: var(--ws-accent);
+}
+.wt-tab.drop {
+  background: #1b3150;
+  color: #fff;
+  box-shadow: inset 0 0 0 1px var(--ws-accent);
+}
+.wt-tab-n {
+  font-size: 10px;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 7px;
+  background: #343c48;
+  color: #b9c3cf;
+  text-align: center;
+  line-height: 14px;
+}
+.wt-tab.on .wt-tab-n {
+  background: #2f4a6e;
+  color: #dbe9ff;
+}
+.ws input.wt-tab-edit {
+  flex: none;
+  width: 140px;
+  margin: 2px 4px;
+  padding: 0 5px;
+  height: 20px;
+  align-self: center;
+}
+.wt-tab-add {
+  flex: none;
+  background: none;
+  border: none;
+  padding: 0 10px;
+  color: #9fc6ff;
+  font-size: 15px;
+  line-height: 1;
+}
+.wt-tab-add:hover {
+  color: #fff;
+  background: #1c2129;
+}
+.wt-tools,
+.wt-confirm {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+}
+.wt-confirm {
+  color: #ffd0d0;
+  white-space: nowrap;
+}
+.wt-confirm b {
+  color: #fff;
+}
+
+/* ------------------------------------------------------------------ table */
+.wt-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--ws-ladder);
+  outline: none;
+}
+.wt-scroll:focus-visible {
+  box-shadow: inset 0 0 0 1px #2f4a6e;
+}
+.wt-table th.wt-c-name {
+  width: 32%;
+}
+.wt-table th.wt-c-force {
+  width: 66px;
+}
+.wt-table th.wt-c-style {
+  width: 88px;
+}
+.wt-table th.wt-c-type {
+  width: 92px;
+}
+.wt-table th.wt-c-act {
+  width: 30px;
+}
+.wt-table td.wt-c-act {
+  padding: 0 3px;
+}
+.wt-table td.wt-name {
+  font-family: var(--ws-mono);
+  font-size: 11.5px;
+}
+.wt-table td.wt-c-type {
+  color: #b6c2d0;
+}
+.wt-table td.wt-c-desc {
+  color: var(--ws-desc);
+}
+.wt-table td.wt-c-force {
+  padding: 0 3px;
+}
+.wt-table td.wt-c-force .ws-mini {
+  padding: 0 5px;
+  margin-right: 2px;
+  line-height: 15px;
+}
+.wt-table td.wt-c-style .ws-cell-select {
+  width: 100%;
+}
+.wt-table tr.wt-top {
+  cursor: grab;
+}
+.wt-table tr.child {
+  cursor: copy;
+}
+.wt-table tr.sel td {
+  background: #213044;
+}
+.wt-table tr.sel:hover td {
+  background: #26374d;
+}
+.wt-table tr.child.sel td {
+  background: #1e2b3c;
+}
+.wt-table tr.wt-ins-before td {
+  box-shadow: inset 0 2px 0 var(--ws-accent);
+}
+.wt-table tr.wt-ins-after td {
+  box-shadow: inset 0 -2px 0 var(--ws-accent);
+}
+.wt-table tr.wt-ins-empty td {
+  box-shadow: inset 0 0 0 1px var(--ws-accent);
+  background: #172538;
+}
+.wt-path {
+  vertical-align: middle;
+}
+.wt-path.bad {
+  color: #ff9a9a;
+  text-decoration: underline wavy #c94848;
+  text-underline-offset: 3px;
+}
+.wt-bad-ic {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: #b83232;
+  color: #fff;
+  font:
+    700 10px/13px system-ui,
+    sans-serif;
+  text-align: center;
+  vertical-align: middle;
+}
+.wt-bad {
+  color: #ff8f8f;
+}
+.wt-pending {
+  color: var(--ws-amber);
+}
+.wt-fbadge {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 3px;
+  border: 1px solid var(--ws-amber);
+  border-radius: 2px;
+  color: var(--ws-amber);
+  font:
+    700 9.5px/12px system-ui,
+    sans-serif;
+  vertical-align: middle;
+}
+.wt-fbadge.on {
+  background: var(--ws-amber);
+  color: #1c1300;
+}
+.wt-table tr.forced td.wt-name .wt-path {
+  color: #ffd27a;
+}
+/* long values (binary) lose their high digits first */
+.ws-num.wt-num {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: right;
+}
+.wt-alias {
+  margin-left: 8px;
+  font-family: var(--ws-mono);
+  font-size: 10.5px;
+  color: #7f8b9b;
+}
+.wt-table tr {
+  scroll-margin-top: 24px;
+}
+.wt-root.compact .wt-table tr {
+  scroll-margin-bottom: 40px;
+}
+.ws-num.ro {
+  cursor: default;
+  color: #d9c08a;
+}
+.wt-empty {
+  color: var(--ws-dim);
+  text-align: center;
+  white-space: normal !important;
+  height: 46px !important;
+  font-style: italic;
+}
+
+/* ------------------------------------------------------------------ add row */
+.wt-foot {
+  /* above the table's sticky header, so the autocomplete list is too */
+  position: relative;
+  z-index: 3;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  background: var(--ws-panel);
+  border-top: 1px solid var(--ws-border);
+}
+.wt-foot.drop {
+  box-shadow: inset 0 2px 0 var(--ws-accent);
+}
+.wt-hint {
+  color: var(--ws-dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.wt-input {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  max-width: 520px;
+  display: flex;
+  gap: 4px;
+}
+.wt-input input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--ws-mono) !important;
+  font-size: 11.5px !important;
+  user-select: text;
+}
+.wt-ac {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  overflow-y: auto;
+  background: #181c22;
+  border: 1px solid #4a5361;
+  border-radius: 4px;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.6);
+  padding: 2px 0;
+}
+.wt-ac.up {
+  bottom: calc(100% + 3px);
+}
+.wt-ac.down {
+  top: calc(100% + 3px);
+}
+.wt-ac-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.wt-ac-item.on {
+  background: #23406a;
+}
+.wt-ac-item .p {
+  flex: none;
+  font-family: var(--ws-mono);
+  font-size: 11.5px;
+  color: #e6edf5;
+}
+.wt-ac-item .t {
+  flex: none;
+  font-family: var(--ws-mono);
+  font-size: 10.5px;
+  color: #c9a96b;
+}
+.wt-ac-item .d {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ws-dim);
+  font-size: 11px;
+}
+.wt-ac-item .in {
+  color: #7fd6a0;
+  font-size: 10.5px;
+}
+
+/* ------------------------------------------------------------------ narrow windows */
+@container wt (max-width: 700px) {
+  .wt-c-desc {
+    display: none;
+  }
+  .wt-table th.wt-c-name {
+    width: auto;
+  }
+  .wt-hint {
+    display: none;
+  }
+}
+@container wt (max-width: 520px) {
+  .wt-c-type,
+  .wt-c-force {
+    display: none;
+  }
+  .wt-tools .ws-mini:first-child {
+    display: none;
+  }
+}
+@container wt (max-width: 380px) {
+  .wt-c-style {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ compact (tablet) */
+.wt-root.compact .wt-chead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.wt-root.compact .wt-chead select {
+  flex: 1;
+  min-width: 0;
+}
+.wt-root.compact .wt-foot {
+  position: sticky;
+  bottom: -7px;
+  margin: 0 -9px -7px;
+  padding: 5px 9px;
+  border-radius: 0 0 6px 6px;
+}
+.wt-root.compact .wt-input {
+  max-width: none;
+}
+/* the tablet card scrolls with 7px of padding: stick the header over it */
+.wt-root.compact .wt-table th {
+  top: -7px;
+}
+
+/* tag editor rows are tag drag sources */
+.ws-table td.wt-drag-src {
+  cursor: grab;
+}
