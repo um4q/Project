@@ -146,7 +146,7 @@ describe('opening save files in a bay', () => {
     const mine = store.saveAs('Mine', bytronicsMc1Project());
     if (!mine.ok) throw new Error(mine.error);
     const badges = Object.fromEntries(store.list().map((x) => [x.name, saveHardwareBadge(store, bay.rack, x.id)?.text ?? null]));
-    expect(badges).toEqual({ BytronicsMc_1: null, 'Lab 10 sample': null, 'Old bay 2': `other machine: ${DEFAULT_CONTROLLER_CATALOG}`, Mine: null });
+    expect(badges).toEqual({ BytronicsMc_1: null, 'Lab 10 sample': null, BytronicsMc_2: null, 'Old bay 2': `other machine: ${DEFAULT_CONTROLLER_CATALOG}`, Mine: null });
     expect(saveHardwareBadge(store, bay.rack, s.save.id)!.title).toContain("Module mismatch in slot 2: the project has 'LX-OB16', but this bay has 'LX-E4AI2AO' in slot 2.");
     expect(saveHardwareBadge(store, bay.rack, 'missing')).toBeNull();
     // a standard bay: BytronicsMc_1 is for another machine
@@ -177,7 +177,7 @@ describe('opening save files in a bay', () => {
     const old = new SaveStore('bay2', MACHINES.bytronic, { storage });
     const badges = () => old.list().map((s) => [s.name, saveHardwareBadge(old, bay.rack, s.id)]);
     expect(badges).not.toThrow();
-    expect(badges().map(([n]) => n)).toEqual(['BytronicsMc_1', 'Lab 10 sample', 'Good']);
+    expect(badges().map(([n]) => n)).toEqual(['BytronicsMc_1', 'Lab 10 sample', 'BytronicsMc_2', 'Good']);
   });
 
   it('reloading the default project makes the default built-in current again', () => {

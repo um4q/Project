@@ -67,6 +67,7 @@
  * download (Open or Load default): an empty machine matches the project's power-up state.
  */
 import { BaseMachine, rng } from '../machineBase';
+import { bytronicsMc2Project } from '../projects/bytronicsMc2';
 import type { FieldIO, MachineDef, PanelControl, SampleProgram } from '../types';
 import type { RungDef } from '../../plc';
 import { sampleProject } from '../rack';
@@ -1146,6 +1147,7 @@ const slotOf = (catalog: string): number => REPLICA.modules!.find((m) => m.catal
 
 export const BYTRONICS_MC1_PRESET_ID = 'bytronicsMc1';
 export const LAB10_PRESET_ID = 'lab10Sample';
+export const BYTRONICS_MC2_PRESET_ID = 'bytronicsMc2';
 
 export const bytronicDef: MachineDef = {
   kind: 'bytronic',
@@ -1209,6 +1211,12 @@ export const bytronicDef: MachineDef = {
       name: 'Lab 10 sample',
       description: 'LogixSim sample solution: sorts, assembles, gauges and rejects',
       project: () => sampleProject(bytronicDef),
+    },
+    {
+      id: BYTRONICS_MC2_PRESET_ID,
+      name: 'BytronicsMc_2',
+      description: 'BytronicsMc_1 with its Stop/E-stop, reset and ring-count weak spots fixed (see the comparison).',
+      project: bytronicsMc2Project,
     },
   ],
 };

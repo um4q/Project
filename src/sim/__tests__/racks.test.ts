@@ -136,6 +136,7 @@ describe('bay racks', () => {
     expect(ps.map((p) => [p.id, p.name, !!p.default])).toEqual([
       [BYTRONICS_MC1_PRESET_ID, 'BytronicsMc_1', true],
       [LAB10_PRESET_ID, 'Lab 10 sample', false],
+      ['bytronicsMc2', 'BytronicsMc_2', false],
     ]);
     expect(ps[0].description).toMatch(/original project/);
     expect(ps[1].description).toBe('LogixSim sample solution: sorts, assembles, gauges and rejects');
